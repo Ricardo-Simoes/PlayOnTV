@@ -50,6 +50,54 @@ type
   end;
   TCoverSearchCandidateArray = array of TCoverSearchCandidate;
 
+  TUpdateCheckInfo = record
+    Success: Boolean;
+    UpdateAvailable: Boolean;
+    CurrentVersion: string;
+    LatestVersion: string;
+    ReleaseName: string;
+    ReleaseNotes: string;
+    ReleasePageUrl: string;
+    WindowsInstallerUrl: string;
+    WindowsInstallerName: string;
+    ErrorMessage: string;
+  end;
+
+  TUpdateCheckThread = class(TThread)
+  private
+    FLock: TRTLCriticalSection;
+    FCancelFlag: Boolean;
+    FDone: Boolean;
+    FInfo: TUpdateCheckInfo;
+  protected
+    procedure Execute; override;
+  public
+    constructor CreateCheck;
+    destructor Destroy; override;
+    procedure RequestCancel;
+    procedure ReadResult(out ADone: Boolean; out AInfo: TUpdateCheckInfo);
+  end;
+
+  TUpdateDownloadThread = class(TThread)
+  private
+    FLock: TRTLCriticalSection;
+    FCancelFlag: Boolean;
+    FDone: Boolean;
+    FSuccess: Boolean;
+    FUrl: string;
+    FFileName: string;
+    FSavedPath: string;
+    FErrorMsg: string;
+  protected
+    procedure Execute; override;
+  public
+    constructor CreateDownload(const AUrl, AFileName: string);
+    destructor Destroy; override;
+    procedure RequestCancel;
+    procedure ReadStatus(out ADone, ASuccess, AWasCancelled: Boolean;
+      out ASavedPath, AErrMsg: string);
+  end;
+
 function DiscoverInstalledApps: TDiscoveredAppArray;
 function DiscoverInstalledBrowsers: TDiscoveredBrowserArray;
 function ResolveLinuxIconPath(const IconNameOrPath: string): string;
@@ -64,6 +112,14 @@ function DownloadCoverPreviewToTemp(const ImageUrl: string;
   ACancelFlag: PBoolean = nil): string;
 function DownloadCoverImageToAssets(const ImageUrl, ItemHint: string;
   ACancelFlag: PBoolean = nil): string;
+function NormalizeVersionStr(const S: string): string;
+function CompareSemVer(const VerA, VerB: string): Integer;
+function CheckGitHubLatestRelease(out Info: TUpdateCheckInfo;
+  ACancelFlag: PBoolean = nil): Boolean;
+function DownloadWindowsUpdateInstaller(const AUrl, AFileName: string;
+  out SavedExePath, ErrMsg: string; ACancelFlag: PBoolean = nil): Boolean;
+function LaunchWindowsUpdateInstaller(const AInstallerPath: string;
+  out ErrMsg: string): Boolean;
 
 implementation
 
@@ -1923,6 +1979,454 @@ begin
   ScanLinuxDesktopDir(SysUtils.GetEnvironmentVariable('HOME') + '/.local/share/flatpak/exports/share/applications');
   {$ENDIF}
   SortDiscoveredAppsAZ(Result);
+end;
+
+{ GitHub Latest Release Update Checker & Windows Auto-Updater }
+
+function NormalizeVersionStr(const S: string): string;
+var
+  T: string;
+begin
+  T := Trim(S);
+  while (Length(T) > 0) and ((T[1] = 'v') or (T[1] = 'V')) do
+    Delete(T, 1, 1);
+  Result := Trim(T);
+end;
+
+function ParseSemVerParts(const S: string; out P0, P1, P2, P3: Integer): Boolean;
+var
+  Clean: string;
+  Parts: array[0..3] of Integer;
+  I, PartIdx, NumVal: Integer;
+  InDigits: Boolean;
+begin
+  P0 := 0; P1 := 0; P2 := 0; P3 := 0;
+  Parts[0] := 0; Parts[1] := 0; Parts[2] := 0; Parts[3] := 0;
+  Result := False;
+  Clean := NormalizeVersionStr(S);
+  if Clean = '' then Exit;
+
+  PartIdx := 0;
+  I := 1;
+  while (I <= Length(Clean)) and (PartIdx <= 3) do
+  begin
+    NumVal := 0;
+    InDigits := False;
+    while (I <= Length(Clean)) and (Clean[I] in ['0'..'9']) do
+    begin
+      InDigits := True;
+      NumVal := NumVal * 10 + (Ord(Clean[I]) - Ord('0'));
+      Inc(I);
+    end;
+    if not InDigits then Break;
+    Result := True;
+    Parts[PartIdx] := NumVal;
+    Inc(PartIdx);
+    if (I <= Length(Clean)) and (Clean[I] = '.') then
+      Inc(I)
+    else
+      Break;
+  end;
+
+  P0 := Parts[0];
+  P1 := Parts[1];
+  P2 := Parts[2];
+  P3 := Parts[3];
+end;
+
+function CompareSemVer(const VerA, VerB: string): Integer;
+var
+  A0, A1, A2, A3, B0, B1, B2, B3: Integer;
+  OkA, OkB: Boolean;
+begin
+  OkA := ParseSemVerParts(VerA, A0, A1, A2, A3);
+  OkB := ParseSemVerParts(VerB, B0, B1, B2, B3);
+  if (not OkA) or (not OkB) then
+  begin
+    Result := 0;
+    Exit;
+  end;
+  if A0 <> B0 then begin if A0 > B0 then Exit(1) else Exit(-1); end;
+  if A1 <> B1 then begin if A1 > B1 then Exit(1) else Exit(-1); end;
+  if A2 <> B2 then begin if A2 > B2 then Exit(1) else Exit(-1); end;
+  if A3 <> B3 then begin if A3 > B3 then Exit(1) else Exit(-1); end;
+  Result := 0;
+end;
+
+function IsTrustedGitHubReleaseUrl(const AUrl: string): Boolean;
+var
+  L: string;
+begin
+  L := LowerCase(Trim(AUrl));
+  Result :=
+    (Pos('https://github.com/' + LowerCase(GITHUB_REPO) + '/releases/download/', L) = 1) or
+    (Pos('https://objects.githubusercontent.com/', L) = 1) or
+    (Pos('https://release-assets.githubusercontent.com/', L) = 1);
+end;
+
+function SanitizeUpdateFileName(const AName: string): string;
+var
+  BaseName: string;
+  I: Integer;
+begin
+  BaseName := ExtractFileName(Trim(AName));
+  Result := '';
+  for I := 1 to Length(BaseName) do
+    if BaseName[I] in ['A'..'Z', 'a'..'z', '0'..'9', '.', '_', '-'] then
+      Result := Result + BaseName[I];
+  if Result = '' then
+    Result := 'PlayOnTV-Setup-win64.exe';
+end;
+
+function CheckGitHubLatestRelease(out Info: TUpdateCheckInfo;
+  ACancelFlag: PBoolean = nil): Boolean;
+var
+  ApiUrl, RawJson, AssetName, LowerAsset, AssetUrl: string;
+  Parsed, AssetsNode: TJSONData;
+  Root, AssetObj: TJSONObject;
+  AssetsArr: TJSONArray;
+  I: Integer;
+begin
+  Result := False;
+  Info := Default(TUpdateCheckInfo);
+  Info.CurrentVersion := NormalizeVersionStr(APP_VERSION);
+  Info.ReleasePageUrl := 'https://github.com/' + GITHUB_REPO + '/releases/latest';
+
+  ApiUrl := 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
+  RawJson := DownloadUrlToString(ApiUrl, 10, ACancelFlag);
+  if (ACancelFlag <> nil) and ACancelFlag^ then
+  begin
+    Info.ErrorMessage := 'Cancelled';
+    Exit;
+  end;
+  if Trim(RawJson) = '' then
+  begin
+    Info.ErrorMessage := 'Unable to reach GitHub Releases API.';
+    LogDiag('WARN', 'Update check failed: empty response from ' + ApiUrl);
+    Exit;
+  end;
+
+  Parsed := nil;
+  try
+    try
+      Parsed := GetJSON(RawJson);
+      if not (Parsed is TJSONObject) then
+      begin
+        Info.ErrorMessage := 'Invalid JSON response from GitHub.';
+        Exit;
+      end;
+      Root := TJSONObject(Parsed);
+      Info.LatestVersion := NormalizeVersionStr(Root.Get('tag_name', ''));
+      Info.ReleaseName := Trim(Root.Get('name', ''));
+      if Info.ReleaseName = '' then
+        Info.ReleaseName := 'PlayOnTV v' + Info.LatestVersion;
+      Info.ReleaseNotes := Trim(Root.Get('body', ''));
+      if Length(Info.ReleaseNotes) > 1200 then
+        Info.ReleaseNotes := Copy(Info.ReleaseNotes, 1, 1200) + '...';
+      if Trim(Root.Get('html_url', '')) <> '' then
+        Info.ReleasePageUrl := Trim(Root.Get('html_url', ''));
+
+      if Info.LatestVersion = '' then
+      begin
+        Info.ErrorMessage := 'No release tag found on GitHub.';
+        Exit;
+      end;
+
+      AssetsNode := Root.Find('assets');
+      if AssetsNode is TJSONArray then
+      begin
+        AssetsArr := TJSONArray(AssetsNode);
+        for I := 0 to AssetsArr.Count - 1 do
+        begin
+          if not (AssetsArr.Items[I] is TJSONObject) then Continue;
+          AssetObj := TJSONObject(AssetsArr.Items[I]);
+          AssetName := Trim(AssetObj.Get('name', ''));
+          LowerAsset := LowerCase(AssetName);
+          AssetUrl := Trim(AssetObj.Get('browser_download_url', ''));
+          if (LowerCase(ExtractFileExt(LowerAsset)) = '.exe') and
+             IsTrustedGitHubReleaseUrl(AssetUrl) then
+          begin
+            if (Info.WindowsInstallerUrl = '') or
+               ((Pos('setup', LowerAsset) > 0) and (Pos('win64', LowerAsset) > 0)) then
+            begin
+              Info.WindowsInstallerUrl := AssetUrl;
+              Info.WindowsInstallerName := AssetName;
+            end;
+          end;
+        end;
+      end;
+
+      Info.UpdateAvailable := CompareSemVer(Info.LatestVersion, Info.CurrentVersion) > 0;
+      Info.Success := True;
+      Result := True;
+      LogDiag('INFO', 'Update check complete: current=' + Info.CurrentVersion +
+        ', latest=' + Info.LatestVersion + ', available=' + BoolToStr(Info.UpdateAvailable, True));
+    except
+      on E: Exception do
+      begin
+        Info.ErrorMessage := E.Message;
+        LogDiag('WARN', 'Update check JSON parse error: ' + E.Message);
+        Result := False;
+      end;
+    end;
+  finally
+    Parsed.Free;
+  end;
+end;
+
+function DownloadWindowsUpdateInstaller(const AUrl, AFileName: string;
+  out SavedExePath, ErrMsg: string; ACancelFlag: PBoolean = nil): Boolean;
+var
+  SafeName, DestPath: string;
+  FS: TFileStream;
+  Sig: array[0..1] of AnsiChar;
+begin
+  Result := False;
+  SavedExePath := '';
+  ErrMsg := '';
+
+  if not IsTrustedGitHubReleaseUrl(AUrl) then
+  begin
+    ErrMsg := 'Untrusted download URL.';
+    LogDiag('ERROR', 'Blocked untrusted update URL: ' + AUrl);
+    Exit;
+  end;
+
+  SafeName := SanitizeUpdateFileName(AFileName);
+  if LowerCase(ExtractFileExt(SafeName)) <> '.exe' then
+    SafeName := SafeName + '.exe';
+
+  DestPath := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'PlayOnTV-Update-' + SafeName;
+  if FileExists(DestPath) then
+    SysUtils.DeleteFile(DestPath);
+
+  if not DownloadUrlToFile(AUrl, DestPath, 240, ACancelFlag) then
+  begin
+    if (ACancelFlag <> nil) and ACancelFlag^ then
+      ErrMsg := 'Download cancelled.'
+    else
+      ErrMsg := 'Failed to download installer from GitHub.';
+    Exit;
+  end;
+
+  // Verify non-trivial file size and valid PE ("MZ") executable header
+  if (not FileExists(DestPath)) or (FileUtil.FileSize(DestPath) < 65536) then
+  begin
+    ErrMsg := 'Downloaded installer appears incomplete.';
+    SysUtils.DeleteFile(DestPath);
+    Exit;
+  end;
+
+  Sig[0] := #0;
+  Sig[1] := #0;
+  try
+    FS := TFileStream.Create(DestPath, fmOpenRead or fmShareDenyNone);
+    try
+      if FS.Size >= 2 then
+        FS.ReadBuffer(Sig[0], 2);
+    finally
+      FS.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      ErrMsg := 'Unable to verify downloaded installer: ' + E.Message;
+      SysUtils.DeleteFile(DestPath);
+      Exit;
+    end;
+  end;
+
+  if (Sig[0] <> 'M') or (Sig[1] <> 'Z') then
+  begin
+    ErrMsg := 'Downloaded file is not a valid Windows executable.';
+    SysUtils.DeleteFile(DestPath);
+    Exit;
+  end;
+
+  SavedExePath := DestPath;
+  Result := True;
+  LogDiag('INFO', 'Downloaded Windows update installer: ' + SavedExePath);
+end;
+
+function LaunchWindowsUpdateInstaller(const AInstallerPath: string;
+  out ErrMsg: string): Boolean;
+{$IFDEF WINDOWS}
+var
+  ResCode: PtrUInt;
+  ParamsStr, WorkDir: string;
+begin
+  Result := False;
+  ErrMsg := '';
+  if (Trim(AInstallerPath) = '') or (not FileExists(AInstallerPath)) or
+     (LowerCase(ExtractFileExt(AInstallerPath)) <> '.exe') then
+  begin
+    ErrMsg := 'Installer executable not found.';
+    Exit;
+  end;
+
+  // Use ShellExecuteW so Windows handles UAC elevation cleanly when installed in Program Files.
+  // Inno Setup PlayOnTV.iss relaunches PlayOnTV.exe automatically via skipifnotsilent [Run].
+  ParamsStr := '/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS';
+  WorkDir := ExtractFileDir(AInstallerPath);
+  ResCode := PtrUInt(ShellExecuteW(
+    0,
+    'open',
+    PWideChar(UnicodeString(AInstallerPath)),
+    PWideChar(UnicodeString(ParamsStr)),
+    PWideChar(UnicodeString(WorkDir)),
+    SW_SHOWNORMAL
+  ));
+  if ResCode > 32 then
+  begin
+    LogDiag('INFO', 'Launched Windows update installer: ' + AInstallerPath);
+    Result := True;
+  end
+  else
+  begin
+    ErrMsg := 'Windows could not launch the installer (code ' + IntToStr(ResCode) + ').';
+    LogDiag('ERROR', 'LaunchWindowsUpdateInstaller failed: ' + ErrMsg);
+  end;
+end;
+{$ELSE}
+begin
+  Result := False;
+  ErrMsg := 'Automatic installation is supported on Windows only.';
+end;
+{$ENDIF}
+
+{ TUpdateCheckThread }
+
+constructor TUpdateCheckThread.CreateCheck;
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  InitCriticalSection(FLock);
+  FCancelFlag := False;
+  FDone := False;
+  FInfo := Default(TUpdateCheckInfo);
+  Start;
+end;
+
+destructor TUpdateCheckThread.Destroy;
+begin
+  RequestCancel;
+  WaitFor;
+  DoneCriticalSection(FLock);
+  inherited Destroy;
+end;
+
+procedure TUpdateCheckThread.RequestCancel;
+begin
+  FCancelFlag := True;
+  Terminate;
+end;
+
+procedure TUpdateCheckThread.Execute;
+var
+  LocalInfo: TUpdateCheckInfo;
+begin
+  LocalInfo := Default(TUpdateCheckInfo);
+  try
+    CheckGitHubLatestRelease(LocalInfo, @FCancelFlag);
+  except
+    on E: Exception do
+    begin
+      LocalInfo.Success := False;
+      LocalInfo.ErrorMessage := E.Message;
+    end;
+  end;
+  EnterCriticalSection(FLock);
+  try
+    FInfo := LocalInfo;
+    FDone := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+procedure TUpdateCheckThread.ReadResult(out ADone: Boolean; out AInfo: TUpdateCheckInfo);
+begin
+  EnterCriticalSection(FLock);
+  try
+    ADone := FDone;
+    AInfo := FInfo;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+{ TUpdateDownloadThread }
+
+constructor TUpdateDownloadThread.CreateDownload(const AUrl, AFileName: string);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  InitCriticalSection(FLock);
+  FCancelFlag := False;
+  FDone := False;
+  FSuccess := False;
+  FUrl := AUrl;
+  FFileName := AFileName;
+  FSavedPath := '';
+  FErrorMsg := '';
+  Start;
+end;
+
+destructor TUpdateDownloadThread.Destroy;
+begin
+  RequestCancel;
+  WaitFor;
+  DoneCriticalSection(FLock);
+  inherited Destroy;
+end;
+
+procedure TUpdateDownloadThread.RequestCancel;
+begin
+  FCancelFlag := True;
+  Terminate;
+end;
+
+procedure TUpdateDownloadThread.Execute;
+var
+  LocalOk: Boolean;
+  LocalPath, LocalErr: string;
+begin
+  LocalOk := False;
+  LocalPath := '';
+  LocalErr := '';
+  try
+    LocalOk := DownloadWindowsUpdateInstaller(FUrl, FFileName, LocalPath, LocalErr, @FCancelFlag);
+  except
+    on E: Exception do
+    begin
+      LocalOk := False;
+      LocalErr := E.Message;
+    end;
+  end;
+  EnterCriticalSection(FLock);
+  try
+    FSuccess := LocalOk;
+    FSavedPath := LocalPath;
+    FErrorMsg := LocalErr;
+    FDone := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+procedure TUpdateDownloadThread.ReadStatus(out ADone, ASuccess, AWasCancelled: Boolean;
+  out ASavedPath, AErrMsg: string);
+begin
+  EnterCriticalSection(FLock);
+  try
+    ADone := FDone;
+    ASuccess := FSuccess;
+    AWasCancelled := FCancelFlag;
+    ASavedPath := FSavedPath;
+    AErrMsg := FErrorMsg;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
 end;
 
 end.

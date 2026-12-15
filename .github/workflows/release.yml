@@ -47,6 +47,8 @@ jobs:
 
       - name: Build Qt5 Release with lazbuild
         run: |
+          VER="${{ needs.meta.outputs.version }}"
+          printf "const\n  APP_VERSION = '%s';\n  GITHUB_REPO = 'nightranger73/PlayOnTV';\n" "${VER}" > version.inc
           lazbuild --widgetset=qt5 --build-mode=Release PlayOnTV.lpi
           strip bin/PlayOnTV || true
 
@@ -222,6 +224,7 @@ jobs:
       - name: Build Qt6 and create Fedora RPM
         run: |
           VER="${{ needs.meta.outputs.version }}"
+          printf "const\n  APP_VERSION = '%s';\n  GITHUB_REPO = 'nightranger73/PlayOnTV';\n" "${VER}" > version.inc
           if [ ! -f /usr/lib64/lazarus/lcl/units/x86_64-linux/qt6/alllclintfunits.ppu ] && [ -d /usr/lib64/lazarus/lcl/interfaces/qt6 ]; then
             lazbuild --widgetset=qt6 /usr/lib64/lazarus/lcl/interfaces/lcl.lpk
           fi
@@ -261,6 +264,7 @@ jobs:
       - name: Build Qt6 and create openSUSE RPM
         run: |
           VER="${{ needs.meta.outputs.version }}"
+          printf "const\n  APP_VERSION = '%s';\n  GITHUB_REPO = 'nightranger73/PlayOnTV';\n" "${VER}" > version.inc
           if [ ! -f /usr/lib64/lazarus/lcl/units/x86_64-linux/qt6/alllclintfunits.ppu ] && [ -d /usr/lib64/lazarus/lcl/interfaces/qt6 ]; then
             lazbuild --widgetset=qt6 /usr/lib64/lazarus/lcl/interfaces/lcl.lpk
           fi
@@ -312,6 +316,12 @@ jobs:
       - name: Build PlayOnTV.exe
         shell: powershell
         run: |
+          $ver = "${{ needs.meta.outputs.version }}"
+          @(
+            "const"
+            "  APP_VERSION = '$ver';"
+            "  GITHUB_REPO = 'nightranger73/PlayOnTV';"
+          ) | Set-Content -Path "version.inc" -Encoding Ascii
           lazbuild --build-mode=Release PlayOnTV.lpi
 
       - name: Prepare staging + Inno Setup Installer

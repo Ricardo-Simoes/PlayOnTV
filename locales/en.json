@@ -264,6 +264,33 @@
     "fbHintFolder": "Browse destination folder  ·  Right/Down: Save Here  ·  Enter/A: Open/Confirm  ·  Esc/B: Cancel",
     "fbTitleWallpaper": "Select Wallpaper Image",
     "fbTitleCover": "Select Local Cover Image",
-    "fbTitleIcon": "Select Local Icon Image"
+    "fbTitleIcon": "Select Local Icon Image",
+    "autoUpdatesLabel": "Check for updates at startup:",
+    "checkUpdatesLabel": "Software updates (GitHub Releases):",
+    "checkUpdatesHint": "[Enter: Check Now]",
+    "currentVersionVal": "Current version: v{ver}",
+    "updateAvailableVal": "Update available: v{ver}!"
+  },
+  "update": {
+    "headerBadge": "Update v{ver} [U]",
+    "toastAvailable": "New PlayOnTV v{ver} available! Press [U] or open Settings to update.",
+    "dialogTitle": "PlayOnTV Software Update",
+    "checking": "Checking GitHub Releases for updates",
+    "downloading": "Downloading {file}",
+    "downloadingHint": "Please wait — installer will start automatically once verified (Esc / B to cancel)",
+    "downloadCancelled": "Update cancelled.",
+    "checkFailed": "Could not check GitHub Releases.",
+    "upToDate": "PlayOnTV v{ver} is up to date!",
+    "latestOnGitHub": "Latest GitHub release: v{ver}",
+    "versionCompare": "Installed: v{cur}   ->   Latest release: v{latest}",
+    "noNotes": "No release notes provided for this version.",
+    "windowsAutoHint": "Windows installer will download and update PlayOnTV automatically, then relaunch.",
+    "linuxHint": "Linux: update via your package manager (pacman / apt / dnf) or download from GitHub:",
+    "btnCancel": "Cancel [Esc]",
+    "btnRetry": "Retry",
+    "btnClose": "Close",
+    "btnDownloadInstall": "Download & Install",
+    "btnSkipVersion": "Skip This Version",
+    "btnLater": "Later"
   }
 }
