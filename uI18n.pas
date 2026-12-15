@@ -1,7 +1,7 @@
 unit uI18n;
 {
   Internationalization (i18n) manager for PlayOnTV.
-  Loads nested JSON locale files (en, it, fr, de, es) flattened into dot-separated keys,
+  Loads nested JSON locale files (en, it, fr, de, es, pt-pt) flattened into dot-separated keys,
   with automatic OS language detection and built-in English defaults as a safe fallback.
 }
 
@@ -13,7 +13,7 @@ uses
   Classes, SysUtils, fpjson, jsonparser;
 
 const
-  SUPPORTED_LANG_CODES: array[0..5] of string = ('auto', 'en', 'it', 'fr', 'de', 'es');
+  SUPPORTED_LANG_CODES: array[0..6] of string = ('auto', 'en', 'it', 'fr', 'de', 'es', 'pt-pt');
 
 type
   TI18nEntry = record
@@ -158,9 +158,12 @@ function TI18nManager.NormalizeLang(const ALangCode: string): string;
 var
   Clean: string;
 begin
-  Clean := LowerCase(Trim(ALangCode));
-  if (Clean = 'en') or (Clean = 'it') or (Clean = 'fr') or (Clean = 'de') or (Clean = 'es') then
+  Clean := StringReplace(LowerCase(Trim(ALangCode)), '_', '-', [rfReplaceAll]);
+  if (Clean = 'en') or (Clean = 'it') or (Clean = 'fr') or
+     (Clean = 'de') or (Clean = 'es') or (Clean = 'pt-pt') then
     Result := Clean
+  else if Clean = 'pt' then
+    Result := 'pt-pt'
   else
     Result := 'en';
 end;
@@ -180,6 +183,7 @@ begin
       $0C: Result := 'fr';
       $07: Result := 'de';
       $0A: Result := 'es';
+      $16: Result := 'pt-pt';
     else
       Result := 'en';
     end;
@@ -235,6 +239,7 @@ begin
   SetTranslation('languages.fr', 'Français');
   SetTranslation('languages.de', 'Deutsch');
   SetTranslation('languages.es', 'Español');
+  SetTranslation('languages.pt-pt', 'Português (Portugal)');
 
   SetTranslation('folderCategories.folder', 'General');
   SetTranslation('folderCategories.movies', 'Movies & Cinema');
