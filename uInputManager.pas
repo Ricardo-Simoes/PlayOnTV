@@ -29,7 +29,7 @@ type
     naUp, naDown, naLeft, naRight,
     naConfirm, naBack,
     naPrevTab, naNextTab,
-    naOptions, naReorder, naResizeTile, naDelete, naNewCategory, naSettings, naPowerMenu,
+    naOptions, naReorder, naResizeTile, naDelete, naNewCategory, naSettings, naToggleDesignMode, naContextMenu, naPowerMenu,
     naPowerOpt0, naPowerOpt1, naPowerOpt2, naPowerOpt3, naPowerOpt4, naPowerOpt5,
     naKillExternalApp, naReturnToLauncher, naVirtualKeyboard
   );
@@ -56,6 +56,8 @@ type
     FKillComboTick: QWord;
     FStartTapTick: QWord;
     FStartTapArmed: Boolean;
+    FXHoldStartTick: QWord;
+    FXHoldFired: Boolean;
     // Built-in Gamepad -> Mouse & Keyboard emulation state (zero AntiMicroX dependency)
     FMouseFracX: Double;
     FMouseFracY: Double;
@@ -1551,6 +1553,8 @@ begin
   FKillComboTick := 0;
   FStartTapTick := 0;
   FStartTapArmed := False;
+  FXHoldStartTick := 0;
+  FXHoldFired := False;
   FMouseFracX := 0.0;
   FMouseFracY := 0.0;
   FLastScrollTick := 0;
@@ -1850,6 +1854,7 @@ begin
         else if (Pos('f2', LowLine) > 0) or (Pos('red', LowLine) > 0) then lAction := naOptions
         else if (Pos('f3', LowLine) > 0) or (Pos('green', LowLine) > 0) then lAction := naNewCategory
         else if (Pos('f4', LowLine) > 0) or (Pos('yellow', LowLine) > 0) then lAction := naSettings
+        else if (Pos('info', LowLine) > 0) or (Pos('display', LowLine) > 0) or (Pos('contents menu', LowLine) > 0) then lAction := naContextMenu
         else if (Pos('f1', LowLine) > 0) or (Pos('blue', LowLine) > 0) or (Pos('standby', LowLine) > 0) or (Pos('power', LowLine) > 0) then lAction := naPowerMenu;
 
         if lAction <> naNone then
@@ -1890,6 +1895,8 @@ begin
   FKillComboTick := 0;
   FStartTapTick := 0;
   FStartTapArmed := False;
+  FXHoldStartTick := 0;
+  FXHoldFired := False;
   FPendingRemoteAction := naNone;
   ResetRemoteMouseState;
   FSyncInitialButtons := True;
@@ -1922,6 +1929,8 @@ procedure TInputManager.PausePolling(APause: Boolean);
 begin
   FModalPaused := APause;
   FPollTimer.Enabled := not APause;
+  FXHoldStartTick := 0;
+  FXHoldFired := False;
   if APause then
   begin
     ReleaseAllEmulatedInputs;
@@ -2363,8 +2372,24 @@ begin
     if ((NormButtons and 2) <> 0) and ((FLastGamepadButtons and 2) = 0) then
       if Assigned(FOnNavAction) then FOnNavAction(Self, naBack);
     if FModalPaused then begin FLastGamepadButtons := NormButtons; Exit; end;
+    // Button X (bit 4): short tap = New Category (Design Mode), long-press (>=520ms) = Tile Context Menu
     if ((NormButtons and 4) <> 0) and ((FLastGamepadButtons and 4) = 0) then
-      if Assigned(FOnNavAction) then FOnNavAction(Self, naNewCategory);
+    begin
+      FXHoldStartTick := NowTick;
+      FXHoldFired := False;
+    end
+    else if ((NormButtons and 4) <> 0) and (FXHoldStartTick > 0) and (not FXHoldFired) and (NowTick - FXHoldStartTick >= 520) then
+    begin
+      FXHoldFired := True;
+      if Assigned(FOnNavAction) then FOnNavAction(Self, naContextMenu);
+    end
+    else if ((NormButtons and 4) = 0) and ((FLastGamepadButtons and 4) <> 0) then
+    begin
+      if (FXHoldStartTick > 0) and (not FXHoldFired) then
+        if Assigned(FOnNavAction) then FOnNavAction(Self, naNewCategory);
+      FXHoldStartTick := 0;
+      FXHoldFired := False;
+    end;
     if FModalPaused then begin FLastGamepadButtons := NormButtons; Exit; end;
     if ((NormButtons and 8) <> 0) and ((FLastGamepadButtons and 8) = 0) then
       if Assigned(FOnNavAction) then FOnNavAction(Self, naOptions);
@@ -2437,13 +2462,28 @@ begin
         if (not FInputsSuspended) and (not FExternalAppRunning) and ((Ev.evtype and JS_EVENT_INIT) = 0) then
         begin
           SetActiveMode(idmGamepad);
-          if Ev.value = 1 then
+          if Ev.number = 2 then
+          begin
+            // Button X: short tap = New Category (Design Mode), long-press (>=520ms) = Tile Context Menu
+            if Ev.value = 1 then
+            begin
+              FXHoldStartTick := NowTick;
+              FXHoldFired := False;
+            end
+            else
+            begin
+              if (FXHoldStartTick > 0) and (not FXHoldFired) and Assigned(FOnNavAction) then
+                FOnNavAction(Self, naNewCategory);
+              FXHoldStartTick := 0;
+              FXHoldFired := False;
+            end;
+          end
+          else if Ev.value = 1 then
           begin
             lAction := naNone;
             case Ev.number of
               0: lAction := naConfirm;
               1: lAction := naBack;
-              2: lAction := naNewCategory;
               3: lAction := naOptions;
               4: lAction := naPrevTab;
               5: lAction := naNextTab;
@@ -2605,6 +2645,20 @@ begin
       end
       else
         FKillComboTick := 0;
+    end
+    else if not FExternalAppRunning then
+    begin
+      if ((FLinuxJoyBtns and (DWord(1) shl 2)) <> 0) and (FXHoldStartTick > 0) and (not FXHoldFired) and (NowTick - FXHoldStartTick >= 520) then
+      begin
+        FXHoldFired := True;
+        SetActiveMode(idmGamepad);
+        if Assigned(FOnNavAction) then FOnNavAction(Self, naContextMenu);
+      end
+      else if (FLinuxJoyBtns and (DWord(1) shl 2)) = 0 then
+      begin
+        FXHoldStartTick := 0;
+        FXHoldFired := False;
+      end;
     end;
     FPrevLinuxJoyBtns := FLinuxJoyBtns;
   end;
@@ -2643,6 +2697,8 @@ begin
     VK_DELETE: begin SetActiveMode(idmKeyboard); lAction := naDelete; end;
     Ord('C'): begin SetActiveMode(idmKeyboard); lAction := naNewCategory; end;
     Ord('S'): begin SetActiveMode(idmKeyboard); lAction := naSettings; end;
+    Ord('D'): begin SetActiveMode(idmKeyboard); lAction := naToggleDesignMode; end;
+    Ord('I'): begin SetActiveMode(idmKeyboard); lAction := naContextMenu; end;
     Ord('P'): begin SetActiveMode(idmKeyboard); lAction := naPowerMenu; end;
     Ord('0'), VK_NUMPAD0: begin SetActiveMode(idmKeyboard); lAction := naPowerOpt0; end;
     Ord('1'), VK_NUMPAD1: begin SetActiveMode(idmKeyboard); lAction := naPowerOpt1; end;
@@ -2673,6 +2729,8 @@ begin
       begin SetActiveMode(idmRemote); lAction := naReorder; end;
     VK_F6:
       begin SetActiveMode(idmRemote); lAction := naResizeTile; end;
+    VK_APPS, VK_F7:
+      begin SetActiveMode(idmRemote); lAction := naContextMenu; end;
   end;
 
   if lAction <> naNone then

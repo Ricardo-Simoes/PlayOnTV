@@ -72,6 +72,7 @@ type
     FAnimTimer: TTimer;
     FFocusOnTabs: Boolean;
     FReorderMode: Boolean;
+    FDesignMode: Boolean;
     FSubmenuStack: array of TLauncherItem;
     FRunningProcess: TProcess;
     FRunningProcessPid: Integer;
@@ -95,6 +96,9 @@ type
     FVirtualKeyboardOpen: Boolean;
     FShowPowerOverlay: Boolean;
     FPowerSelection: Integer;
+    FShowContextMenu: Boolean;
+    FContextSelection: Integer;
+    FContextHasTile: Boolean;
     FToastMsg: string;
     FToastIsError: Boolean;
     FToastExpireTick: QWord;
@@ -110,7 +114,7 @@ type
     FSleepTimerAction: TPowerAction;
     FLastTimerDispSec: Int64;
     FTabRects: array of TRect;
-    FAddCatRect, FSettingsRect, FExitRect: TRect;
+    FAddCatRect, FSettingsRect, FExitRect, FDesignBadgeRect: TRect;
     function GetUiScale: Double;
     function Sc(aPx: Integer): Integer;
     function ScF(aFontPt: Integer): Integer;
@@ -122,6 +126,7 @@ type
     function GetTileGap: Integer;
     function GetTileIconSize: Integer;
     function GetGridStartX: Integer;
+    function GetGridLeftX: Integer;
     function GetGridStartY: Integer;
     function GetTileGlassBitmap(ColSpan, RowSpan: Integer): TBitmap;
     procedure RebuildTileGlassIfNeeded;
@@ -147,6 +152,7 @@ type
     procedure OpenAddOrEditDialog(aEditSelected: Boolean);
     procedure DeleteSelectedWithConfirm;
     procedure OpenSettingsDialog;
+    procedure SetDesignMode(aEnable: Boolean);
     procedure CreateNewCategoryPrompt;
     procedure LaunchSelected;
     procedure CompleteDeferredMinimize(aFocusExternalWnd: PtrUInt);
@@ -160,10 +166,13 @@ type
     procedure CycleSleepTimerPreset(Delta: Integer);
     procedure CancelSleepTimer;
     procedure ExecutePowerChoice(aIdx: Integer);
+    procedure OpenTileContextMenu;
+    procedure ExecuteContextChoice(aIdx: Integer);
     procedure ShowToast(const AMsg: string; AIsError: Boolean = True; ADurationMs: QWord = 5500);
     procedure DrawToastOverlay(aCanvas: TCanvas; aW, aH: Integer);
     procedure DrawBottomHints(aCanvas: TCanvas; aW, aH: Integer);
     procedure DrawPowerOverlay(aCanvas: TCanvas; aW, aH: Integer);
+    procedure DrawContextMenuOverlay(aCanvas: TCanvas; aW, aH: Integer);
     procedure DrawLaunchingOverlay(aCanvas: TCanvas; aW, aH: Integer);
   end;
 
@@ -327,7 +336,7 @@ end;
 
 function TMainForm.GetTileSize: Integer;
 var
-  BaseSz: Integer;
+  BaseSz, Cols, TileGp, AvailW: Integer;
 begin
   BaseSz := 232;
   if Assigned(FConfig) then
@@ -335,7 +344,13 @@ begin
     if FConfig.Settings.TileScale = 'small' then BaseSz := 192
     else if FConfig.Settings.TileScale = 'large' then BaseSz := 276;
   end;
-  Result := Sc(BaseSz);
+  TileGp := GetTileGap;
+  AvailW := PaintBoxUI.Width - GetGridStartX * 2;
+  Cols := GetGridCols;
+  if (Cols > 0) and (AvailW > 0) then
+    Result := (AvailW - (Cols - 1) * TileGp) div Cols
+  else
+    Result := Sc(BaseSz);
   if Result < 112 then Result := 112;
 end;
 
@@ -354,22 +369,30 @@ begin
 end;
 
 function TMainForm.GetTileIconSize: Integer;
-var
-  BaseIc: Integer;
 begin
-  BaseIc := 116;
-  if Assigned(FConfig) then
-  begin
-    if FConfig.Settings.TileScale = 'small' then BaseIc := 96
-    else if FConfig.Settings.TileScale = 'large' then BaseIc := 140;
-  end;
-  Result := Sc(BaseIc);
+  Result := Round(GetTileSize * 0.50);
   if Result < 56 then Result := 56;
 end;
 
 function TMainForm.GetGridStartX: Integer;
 begin
   Result := Sc(64);
+end;
+
+function TMainForm.GetGridLeftX: Integer;
+var
+  MarginX, Cols, TileSz, TileGp, AvailW, UsedW: Integer;
+begin
+  MarginX := GetGridStartX;
+  Cols := GetGridCols;
+  TileSz := GetTileSize;
+  TileGp := GetTileGap;
+  AvailW := PaintBoxUI.Width - MarginX * 2;
+  UsedW := Cols * TileSz + (Cols - 1) * TileGp;
+  if AvailW > UsedW then
+    Result := MarginX + (AvailW - UsedW) div 2
+  else
+    Result := MarginX;
 end;
 
 function TMainForm.GetGridStartY: Integer;
@@ -394,7 +417,7 @@ var
 begin
   WantSz := GetTileSize;
   WantGp := GetTileGap;
-  ScaleKey := Sc(100);
+  ScaleKey := Sc(100) * 1000 + WantGp;
   DoubleSz := WantSz * 2 + WantGp;
   if (FTileGlass1x1 = nil) or (FTileGlassSize <> WantSz) or (FTileGlassScaleKey <> ScaleKey) then
   begin
@@ -634,6 +657,8 @@ begin
   FLastGlowRepaintTick := FLastAnimTick;
   FFocusOnTabs := False;
   FReorderMode := False;
+  FDesignMode := False;
+  FDesignBadgeRect := Rect(0, 0, 0, 0);
   FRunningProcessPid := 0;
   FRunningCommandLine := '';
   FRunningSharedPwa := False;
@@ -656,6 +681,9 @@ begin
   FRestoreReinforceCount := 0;
   FShowPowerOverlay := False;
   FPowerSelection := 0;
+  FShowContextMenu := False;
+  FContextSelection := 0;
+  FContextHasTile := False;
   if FConfig.Settings.ClockFormat24h then
     FClockText := FormatDateTime('hh:nn', Now)
   else
@@ -1016,12 +1044,27 @@ end;
 
 function TMainForm.GetGridCols: Integer;
 var
-  TileSz, TileGp: Integer;
+  BaseSz, TargetSz, TileGp, AvailW: Integer;
 begin
-  TileSz := GetTileSize;
+  BaseSz := 232;
+  if Assigned(FConfig) then
+  begin
+    if FConfig.Settings.TileScale = 'small' then BaseSz := 192
+    else if FConfig.Settings.TileScale = 'large' then BaseSz := 276;
+  end;
+  TargetSz := Sc(BaseSz);
+  if TargetSz < 112 then TargetSz := 112;
   TileGp := GetTileGap;
-  Result := (PaintBoxUI.Width - GetGridStartX * 2 + TileGp) div (TileSz + TileGp);
+  AvailW := PaintBoxUI.Width - GetGridStartX * 2;
+  if AvailW <= 0 then
+  begin
+    Result := 1;
+    Exit;
+  end;
+  Result := Round((AvailW + TileGp) / (TargetSz + TileGp));
   if Result < 1 then Result := 1;
+  while (Result > 1) and ((AvailW - (Result - 1) * TileGp) div Result < 112) do
+    Dec(Result);
 end;
 
 function TMainForm.GetGridVisibleRows: Integer;
@@ -1039,7 +1082,7 @@ end;
 function TMainForm.ComputeBentoLayout(Cols: Integer; out TotalRows: Integer): TBentoPlacementArray;
 var
   Occupied: array of array of Boolean;
-  TotalItems, I, C, R, CS, RS, DR, DC, NeedRows, OldLen, RowIdx: Integer;
+  TotalItems, TotalCount, I, C, R, CS, RS, DR, DC, NeedRows, OldLen, RowIdx: Integer;
   Fits, Placed: Boolean;
   Item: TLauncherItem;
 
@@ -1061,11 +1104,23 @@ var
 begin
   if Cols < 1 then Cols := 1;
   TotalItems := GetCurrentItemsCount;
-  SetLength(Result, TotalItems + 1);
+  if FDesignMode then
+    TotalCount := TotalItems + 1
+  else
+    TotalCount := TotalItems;
+
+  if TotalCount <= 0 then
+  begin
+    SetLength(Result, 0);
+    TotalRows := 1;
+    Exit;
+  end;
+
+  SetLength(Result, TotalCount);
   SetLength(Occupied, 0);
   TotalRows := 1;
 
-  for I := 0 to TotalItems do
+  for I := 0 to TotalCount - 1 do
   begin
     if I < TotalItems then
     begin
@@ -1112,7 +1167,7 @@ begin
           Result[I].Row := R;
           Result[I].ColSpan := CS;
           Result[I].RowSpan := RS;
-          Result[I].IsAddTile := (I = TotalItems);
+          Result[I].IsAddTile := FDesignMode and (I = TotalItems);
           RowIdx := R + RS;
           if RowIdx > TotalRows then TotalRows := RowIdx;
           Placed := True;
@@ -1133,6 +1188,11 @@ var
   HasOverlap: Boolean;
 begin
   Result := CurrentIdx;
+  if Length(Placements) = 0 then
+  begin
+    if Dir = naUp then Exit(-1);
+    Exit;
+  end;
   if (CurrentIdx < 0) or (CurrentIdx > High(Placements)) then Exit;
   Cur := Placements[CurrentIdx];
 
@@ -1208,7 +1268,13 @@ begin
   Cols := GetGridCols;
   VisRows := GetGridVisibleRows;
   Placements := ComputeBentoLayout(Cols, TotalRows);
-  if Length(Placements) = 0 then Exit;
+  if Length(Placements) = 0 then
+  begin
+    FSelectedTileIndex := 0;
+    FScrollRow := 0;
+    ResetScrollAndFocusAnim(True);
+    Exit;
+  end;
   if FSelectedTileIndex < 0 then FSelectedTileIndex := 0;
   if FSelectedTileIndex > High(Placements) then FSelectedTileIndex := High(Placements);
 
@@ -1317,6 +1383,52 @@ begin
   end;
 end;
 
+procedure TMainForm.OpenTileContextMenu;
+begin
+  if FShowPowerOverlay then Exit;
+  if FReorderMode then FReorderMode := False;
+  FContextHasTile := (not FFocusOnTabs) and (FSelectedTileIndex >= 0) and (FSelectedTileIndex < GetCurrentItemsCount);
+  FContextSelection := 0;
+  FShowContextMenu := True;
+  PlaySfx(uskSelect);
+  PaintBoxUI.Invalidate;
+end;
+
+procedure TMainForm.ExecuteContextChoice(aIdx: Integer);
+begin
+  FShowContextMenu := False;
+  PaintBoxUI.Invalidate;
+
+  if not FContextHasTile then
+  begin
+    case aIdx of
+      0: SetDesignMode(not FDesignMode);
+      1: OpenSettingsDialog;
+    end;
+    Exit;
+  end;
+
+  case aIdx of
+    0: // Edit tile
+      OpenAddOrEditDialog(True);
+    1: // Reorder tile (works directly even from locked daily view)
+      if (FSelectedTileIndex >= 0) and (FSelectedTileIndex < GetCurrentItemsCount) then
+      begin
+        FFocusOnTabs := False;
+        FReorderMode := True;
+        PaintBoxUI.Invalidate;
+      end;
+    2: // Delete tile with confirmation
+      DeleteSelectedWithConfirm;
+    3: // Enter / Exit Design Mode
+      SetDesignMode(not FDesignMode);
+    4: // Settings
+      OpenSettingsDialog;
+    else
+      ; // Cancel
+  end;
+end;
+
 procedure TMainForm.DeleteSelectedWithConfirm;
 var
   Item: TLauncherItem;
@@ -1405,8 +1517,16 @@ begin
         FActiveTabIndex := High(FConfig.Tabs);
       if FActiveTabIndex < 0 then
         FActiveTabIndex := 0;
-      if FSelectedTileIndex > GetCurrentItemsCount then
-        FSelectedTileIndex := 0;
+      if FDesignMode then
+      begin
+        if FSelectedTileIndex > GetCurrentItemsCount then
+          FSelectedTileIndex := 0;
+      end
+      else
+      begin
+        if FSelectedTileIndex >= GetCurrentItemsCount then
+          FSelectedTileIndex := 0;
+      end;
       FScrollRow := 0;
       ResetScrollAndFocusAnim(True);
       FConfig.SaveToFile(FConfigFile);
@@ -1417,6 +1537,32 @@ begin
     if CanFocus then SetFocus;
     PaintBoxUI.Invalidate;
   end;
+end;
+
+procedure TMainForm.SetDesignMode(aEnable: Boolean);
+var
+  TotalItems: Integer;
+begin
+  if FDesignMode = aEnable then Exit;
+  FDesignMode := aEnable;
+  if not FDesignMode then
+  begin
+    FReorderMode := False;
+    TotalItems := GetCurrentItemsCount;
+    if TotalItems <= 0 then
+      FSelectedTileIndex := 0
+    else if FSelectedTileIndex >= TotalItems then
+      FSelectedTileIndex := TotalItems - 1;
+    PlaySfx(uskBack);
+    ShowToast(I18n.T('main.designModeOffToast'), False, 2400);
+  end
+  else
+  begin
+    PlaySfx(uskSelect);
+    ShowToast(I18n.T('main.designModeOnToast'), False, 2800);
+  end;
+  EnsureSelectedRowVisible;
+  PaintBoxUI.Invalidate;
 end;
 
 procedure TMainForm.CreateNewCategoryPrompt;
@@ -1508,12 +1654,53 @@ begin
     Exit;
   end;
 
+  if FShowContextMenu then
+  begin
+    if FContextHasTile then NewIdx := 6 else NewIdx := 3;
+    case aAction of
+      naUp, naLeft:
+        begin
+          FContextSelection := (FContextSelection + NewIdx - 1) mod NewIdx;
+          PlaySfx(uskNav);
+        end;
+      naDown, naRight:
+        begin
+          FContextSelection := (FContextSelection + 1) mod NewIdx;
+          PlaySfx(uskNav);
+        end;
+      naBack, naContextMenu:
+        begin
+          FShowContextMenu := False;
+          PlaySfx(uskBack);
+        end;
+      naConfirm:
+        begin
+          PlaySfx(uskSelect);
+          ExecuteContextChoice(FContextSelection);
+        end;
+    end;
+    PaintBoxUI.Invalidate;
+    Exit;
+  end;
+
   // Allow Esc / B to cancel an imminent sleep or shutdown timer during its final 60 seconds
   if (aAction = naBack) and FSleepTimerActive and (GetSleepTimerRemainingSec <= 60) then
   begin
     CancelSleepTimer;
     PlaySfx(uskBack);
     PaintBoxUI.Invalidate;
+    Exit;
+  end;
+
+  if aAction = naToggleDesignMode then
+  begin
+    SetDesignMode(not FDesignMode);
+    Exit;
+  end;
+
+  if aAction = naContextMenu then
+  begin
+    OpenTileContextMenu;
     Exit;
   end;
 
@@ -1573,7 +1760,7 @@ begin
           PlaySfx(uskTab);
         end;
       naReorder:
-        if Length(FConfig.Tabs) > 1 then
+        if FDesignMode and (Length(FConfig.Tabs) > 1) then
         begin
           FReorderMode := True;
           PlaySfx(uskSelect);
@@ -1591,6 +1778,7 @@ begin
           PlaySfx(uskBack);
         end;
       naNewCategory:
+        if FDesignMode then
         begin
           PlaySfx(uskSelect);
           CreateNewCategoryPrompt;
@@ -1691,6 +1879,7 @@ begin
         end;
       end;
     naResizeTile:
+      if FDesignMode then
       begin
         CycleSelectedTileSize;
         Exit;
@@ -1718,30 +1907,36 @@ begin
         PlaySfx(uskTab);
       end;
     naConfirm:
+      if FDesignMode and (FSelectedTileIndex = TotalItems) then
       begin
         PlaySfx(uskSelect);
-        if FSelectedTileIndex = TotalItems then
-          OpenAddOrEditDialog(False)
-        else
-          LaunchSelected;
+        OpenAddOrEditDialog(False);
+      end
+      else if (FSelectedTileIndex >= 0) and (FSelectedTileIndex < TotalItems) then
+      begin
+        PlaySfx(uskSelect);
+        LaunchSelected;
       end;
     naOptions:
+      if FDesignMode then
       begin
         PlaySfx(uskSelect);
         OpenAddOrEditDialog(FSelectedTileIndex < TotalItems);
       end;
     naReorder:
-      if FSelectedTileIndex < TotalItems then
+      if FDesignMode and (FSelectedTileIndex < TotalItems) then
       begin
         FReorderMode := True;
         PlaySfx(uskSelect);
       end;
     naDelete:
+      if FDesignMode then
       begin
         PlaySfx(uskBack);
         DeleteSelectedWithConfirm;
       end;
     naNewCategory:
+      if FDesignMode then
       begin
         PlaySfx(uskSelect);
         CreateNewCategoryPrompt;
@@ -1759,7 +1954,9 @@ begin
         FScrollRow := 0;
         ResetScrollAndFocusAnim(True);
         PlaySfx(uskBack);
-      end;
+      end
+      else if FDesignMode then
+        SetDesignMode(False);
     naPowerMenu:
       begin
         FShowPowerOverlay := True;
@@ -2485,6 +2682,37 @@ begin
     Exit;
   end;
 
+  if FShowContextMenu then
+  begin
+    if FContextHasTile then TotalRows := 6 else TotalRows := 3;
+    OvlHalfW := Sc(260);
+    OvlPad := Sc(28);
+    OvlTopOff := Sc(84);
+    OvlRowStep := Sc(62);
+    OvlRowH := Sc(52);
+    OvlHalfH := (OvlTopOff + TotalRows * OvlRowStep + Sc(18)) div 2;
+    BoxR := Rect(W div 2 - OvlHalfW, H div 2 - OvlHalfH, W div 2 + OvlHalfW, H div 2 + OvlHalfH);
+    for I := 0 to TotalRows - 1 do
+    begin
+      R := Rect(BoxR.Left + OvlPad, BoxR.Top + OvlTopOff + I * OvlRowStep, BoxR.Right - OvlPad, BoxR.Top + OvlTopOff + I * OvlRowStep + OvlRowH);
+      if PtInRect(R, Point(X, Y)) then
+      begin
+        FContextSelection := I;
+        PlaySfx(uskSelect);
+        ExecuteContextChoice(I);
+        PaintBoxUI.Invalidate;
+        Exit;
+      end;
+    end;
+    if not PtInRect(BoxR, Point(X, Y)) then
+    begin
+      FShowContextMenu := False;
+      PlaySfx(uskBack);
+      PaintBoxUI.Invalidate;
+    end;
+    Exit;
+  end;
+
   if FReorderMode then
   begin
     FReorderMode := False;
@@ -2495,6 +2723,11 @@ begin
 
   if Y <= Sc(144) then
   begin
+    if FDesignMode and PtInRect(FDesignBadgeRect, Point(X, Y)) then
+    begin
+      SetDesignMode(False);
+      Exit;
+    end;
     if PtInRect(FSettingsRect, Point(X, Y)) then
     begin
       PlaySfx(uskSelect);
@@ -2525,7 +2758,7 @@ begin
       end;
     end;
 
-    if PtInRect(FAddCatRect, Point(X, Y)) then
+    if FDesignMode and PtInRect(FAddCatRect, Point(X, Y)) then
     begin
       PlaySfx(uskSelect);
       CreateNewCategoryPrompt;
@@ -2537,7 +2770,7 @@ begin
   TileSz := GetTileSize;
   TileGp := GetTileGap;
   Cols := GetGridCols;
-  StartX := GetGridStartX;
+  StartX := GetGridLeftX;
   StartY := GetGridStartY;
   ScrollPx := Round(FScrollOffsetY);
   Placements := ComputeBentoLayout(Cols, TotalRows);
@@ -2561,13 +2794,29 @@ begin
       FFocusOnTabs := False;
       FSelectedTileIndex := P.Index;
       EnsureSelectedRowVisible;
-      PlaySfx(uskSelect);
       if Button = mbRight then
-        OpenAddOrEditDialog(not P.IsAddTile)
+      begin
+        if not P.IsAddTile then
+          OpenTileContextMenu
+        else if FDesignMode then
+        begin
+          PlaySfx(uskSelect);
+          OpenAddOrEditDialog(False);
+        end;
+      end
       else if P.IsAddTile then
-        OpenAddOrEditDialog(False)
+      begin
+        if FDesignMode then
+        begin
+          PlaySfx(uskSelect);
+          OpenAddOrEditDialog(False);
+        end;
+      end
       else
+      begin
+        PlaySfx(uskSelect);
         LaunchSelected;
+      end;
       PaintBoxUI.Invalidate;
       Exit;
     end;
@@ -2579,7 +2828,7 @@ procedure TMainForm.DrawSingleTile(aCanvas: TCanvas; const aP: TBentoPlacement; 
   aFocusCol, aReorderCol: TColor);
 var
   R, GlowR, IconR: TRect;
-  TileW, TileH, BaseW, BaseH, GrowX, GrowY, RadTile, RadIcon, IconX, IconY, EffIconSz, TextX, BorderW, Pad18: Integer;
+  TileW, TileH, BaseW, BaseH, GrowPx, RadTile, RadIcon, IconX, IconY, EffIconSz, TextX, BorderW, Pad18: Integer;
   Item: TLauncherItem;
   HasCover, IsZoomed: Boolean;
   DisplayTitle, SubStr, GlyphStr: string;
@@ -2597,10 +2846,11 @@ begin
 
   if aIsSelected and (FFocusZoom > 1.001) then
   begin
-    GrowX := Round(BaseW * (FFocusZoom - 1.0) * 0.5);
-    GrowY := Round(BaseH * (FFocusZoom - 1.0) * 0.5);
-    R := Rect(aBaseR.Left - GrowX, aBaseR.Top - GrowY, aBaseR.Right + GrowX, aBaseR.Bottom + GrowY);
-    IsZoomed := (GrowX > 0) or (GrowY > 0);
+    // Constant pixel lift across 1x1, 2x1, 1x2, and 2x2 tiles so larger tiles never overflow the header bar
+    GrowPx := Round(Sc(6) * ((FFocusZoom - 1.0) / 0.06));
+    if GrowPx > Sc(6) then GrowPx := Sc(6);
+    R := Rect(aBaseR.Left - GrowPx, aBaseR.Top - GrowPx, aBaseR.Right + GrowPx, aBaseR.Bottom + GrowPx);
+    IsZoomed := GrowPx > 0;
   end
   else
   begin
@@ -2618,21 +2868,21 @@ begin
     Pulse := 0.5 + 0.5 * Sin(FGlowPhase);
     aCanvas.Brush.Style := bsClear;
 
-    GlowR := Rect(R.Left - Sc(8), R.Top - Sc(8), R.Right + Sc(8), R.Bottom + Sc(8));
+    GlowR := Rect(R.Left - Sc(6), R.Top - Sc(6), R.Right + Sc(6), R.Bottom + Sc(6));
     aCanvas.Pen.Color := BlendRgbColor(GlowBaseCol, RGBToColor(14, 14, 20), 0.24 + 0.12 * Pulse);
-    aCanvas.Pen.Width := Sc(4);
+    aCanvas.Pen.Width := Sc(3);
     if aCanvas.Pen.Width < 2 then aCanvas.Pen.Width := 2;
-    aCanvas.RoundRect(GlowR, RadTile + Sc(6), RadTile + Sc(6));
+    aCanvas.RoundRect(GlowR, RadTile + Sc(5), RadTile + Sc(5));
 
-    GlowR := Rect(R.Left - Sc(5), R.Top - Sc(5), R.Right + Sc(5), R.Bottom + Sc(5));
+    GlowR := Rect(R.Left - Sc(4), R.Top - Sc(4), R.Right + Sc(4), R.Bottom + Sc(4));
     aCanvas.Pen.Color := BlendRgbColor(GlowBaseCol, RGBToColor(16, 16, 22), 0.48 + 0.16 * Pulse);
-    aCanvas.Pen.Width := Sc(4);
+    aCanvas.Pen.Width := Sc(3);
     if aCanvas.Pen.Width < 2 then aCanvas.Pen.Width := 2;
-    aCanvas.RoundRect(GlowR, RadTile + Sc(4), RadTile + Sc(4));
+    aCanvas.RoundRect(GlowR, RadTile + Sc(3), RadTile + Sc(3));
 
     GlowR := Rect(R.Left - Sc(2), R.Top - Sc(2), R.Right + Sc(2), R.Bottom + Sc(2));
     aCanvas.Pen.Color := BlendRgbColor(GlowBaseCol, clWhite, 0.72 + 0.14 * Pulse);
-    aCanvas.Pen.Width := Sc(3);
+    aCanvas.Pen.Width := Sc(2);
     if aCanvas.Pen.Width < 2 then aCanvas.Pen.Width := 2;
     aCanvas.RoundRect(GlowR, RadTile + Sc(2), RadTile + Sc(2));
   end;
@@ -2834,7 +3084,7 @@ var
   C: TCanvas;
   W, H, I, Cols, VisRows, TotalRows, StartX, StartY, MarginX, ScrollPx, TileTop: Integer;
   TileSz, TileGp, IconSz, TileW, TileH, TitleFontSz, IconTopPad, TitleBottomOff: Integer;
-  CurX, TabW, ClockW, ClockX, ClockY, DateW, ExitW, SetW, AddCatW, StatusX, NetTxtW, PadTxtW, TimerTxtW: Integer;
+  CurX, TabW, ClockW, ClockX, ClockY, DateW, ExitW, SetW, AddCatW, DesignW, TitleEndX, StatusX, NetTxtW, PadTxtW, TimerTxtW: Integer;
   AvailTabsW, UsedTabsW, FirstVisTab, LastVisTab, TabCount, SelDrawIdx: Integer;
   RadBtn, RadTab, BtnTop, BtnBot, TabTop, TabBot, TabTxtY: Integer;
   TabWidths: array of Integer;
@@ -2842,7 +3092,7 @@ var
   Placements: TBentoPlacementArray;
   P: TBentoPlacement;
   IsSelected: Boolean;
-  HeaderHint, AddCatStr, SettingsStr, ExitStr, NetStr, PadStr, TimerStr: string;
+  HeaderHint, AddCatStr, SettingsStr, ExitStr, DesignStr, EmptyHintStr, NetStr, PadStr, TimerStr: string;
   FocusCol, ReorderCol: TColor;
   TimerRemSec, TimerRemMin: Int64;
 begin
@@ -2852,6 +3102,10 @@ begin
   W := PaintBoxUI.Width;
   H := PaintBoxUI.Height;
   if (W <= 0) or (H <= 0) or (FTileGlass1x1 = nil) then Exit;
+
+  FSettingsRect := Rect(0, 0, 0, 0);
+  FAddCatRect := Rect(0, 0, 0, 0);
+  FDesignBadgeRect := Rect(0, 0, 0, 0);
 
   MarginX := GetGridStartX;
   TileSz := GetTileSize;
@@ -2890,11 +3144,12 @@ begin
   if (FWallpaper.Width > 0) and (FWallpaper.Height > 0) then
     C.StretchDraw(Rect(0, 0, W, H), FWallpaper.Graphic);
 
-  // 2. Top Header Row 1: App Title on left, Status / Settings / Exit / Clock on right
+  // 2. Top Header Row 1: App Title (+ Design badge when in Design Mode) on left, Status / Settings (Design only) / Exit / Clock on right
   C.Font.Name := 'Outfit';
   C.Font.Size := ScF(24);
   C.Font.Style := [fsBold];
   DrawOutlinedText(C, MarginX, Sc(28), 'PlayOnTV', clWhite);
+  TitleEndX := MarginX + C.TextWidth('PlayOnTV');
 
   ClockW := C.TextWidth(FClockText);
   ClockX := W - MarginX - ClockW;
@@ -2913,33 +3168,53 @@ begin
   BtnBot := Sc(68);
   C.Font.Size := ScF(13);
   C.Font.Style := [fsBold];
+
+  if FDesignMode then
+  begin
+    DesignStr := I18n.T('main.designBadge');
+    DesignW := C.TextWidth(DesignStr) + Sc(24);
+    if DesignW < Sc(112) then DesignW := Sc(112);
+    FDesignBadgeRect := Rect(TitleEndX + Sc(18), Sc(32), TitleEndX + Sc(18) + DesignW, Sc(64));
+    C.Brush.Style := bsSolid;
+    C.Brush.Color := RGBToColor(56, 36, 10);
+    C.Pen.Color := ReorderCol;
+    C.Pen.Width := Sc(2);
+    if C.Pen.Width < 2 then C.Pen.Width := 2;
+    C.RoundRect(FDesignBadgeRect, RadBtn, RadBtn);
+    C.Pen.Width := 1;
+    DrawOutlinedText(C, FDesignBadgeRect.Left + (DesignW - C.TextWidth(DesignStr)) div 2,
+      FDesignBadgeRect.Top + ((FDesignBadgeRect.Bottom - FDesignBadgeRect.Top) - C.TextHeight(DesignStr)) div 2,
+      DesignStr, RGBToColor(253, 224, 71));
+  end;
+
   ExitStr := I18n.T('main.exitBtn');
   ExitW := C.TextWidth(ExitStr) + Sc(28);
   if ExitW < Sc(96) then ExitW := Sc(96);
   FExitRect := Rect(ClockX - Sc(18) - ExitW, BtnTop, ClockX - Sc(18), BtnBot);
+
+  C.Brush.Style := bsClear;
+  C.Pen.Color := $52525B;
+  C.Pen.Width := 1;
 
   SettingsStr := I18n.T('main.settingsBtn');
   SetW := C.TextWidth(SettingsStr) + Sc(28);
   if SetW < Sc(132) then SetW := Sc(132);
   FSettingsRect := Rect(FExitRect.Left - Sc(12) - SetW, BtnTop, FExitRect.Left - Sc(12), BtnBot);
 
-  C.Brush.Style := bsClear;
-  C.Pen.Color := $52525B;
-  C.Pen.Width := 1;
-
   C.StretchDraw(FSettingsRect, FTopBtnGlass);
   C.RoundRect(FSettingsRect, RadBtn, RadBtn);
   DrawOutlinedText(C, FSettingsRect.Left + (SetW - C.TextWidth(SettingsStr)) div 2,
     BtnTop + ((BtnBot - BtnTop) - C.TextHeight(SettingsStr)) div 2, SettingsStr, clWhite);
+
+  StatusX := FSettingsRect.Left - Sc(18);
 
   C.StretchDraw(FExitRect, FTopBtnGlass);
   C.RoundRect(FExitRect, RadBtn, RadBtn);
   DrawOutlinedText(C, FExitRect.Left + (ExitW - C.TextWidth(ExitStr)) div 2,
     BtnTop + ((BtnBot - BtnTop) - C.TextHeight(ExitStr)) div 2, ExitStr, clWhite);
 
-  // Discreet optional status indicators (Network + Connected Gamepad) to the left of Settings
-  StatusX := FSettingsRect.Left - Sc(18);
-  if FConfig.Settings.ShowHeaderStatus and (FSettingsRect.Left > Sc(320)) then
+  // Discreet optional status indicators (Network + Connected Gamepad) to the left of Settings/Exit
+  if FConfig.Settings.ShowHeaderStatus and (StatusX > Sc(340)) then
   begin
     C.Font.Size := ScF(11);
     C.Font.Style := [fsBold];
@@ -2960,7 +3235,7 @@ begin
     C.Ellipse(StatusX - Sc(15), Sc(44), StatusX - Sc(5), Sc(54));
     StatusX := StatusX - Sc(28);
 
-    if FInputMgr.GamepadConnected and (StatusX > Sc(280)) then
+    if FInputMgr.GamepadConnected and (StatusX > Sc(300)) then
     begin
       PadStr := I18n.T('main.statusGamepad');
       PadTxtW := C.TextWidth(PadStr);
@@ -2978,7 +3253,7 @@ begin
   end;
 
   // Always show active Sleep / Power-Off countdown badge in the top bar
-  if FSleepTimerActive and (StatusX > Sc(260)) then
+  if FSleepTimerActive and (StatusX > Sc(280)) then
   begin
     C.Font.Size := ScF(11);
     C.Font.Style := [fsBold];
@@ -3008,12 +3283,17 @@ begin
     C.Ellipse(StatusX - Sc(15), Sc(44), StatusX - Sc(5), Sc(54));
   end;
 
-  // 3. Dedicated Header Row 2: Full-width Category Tabs strip below the title + "+ Category" button
-  C.Font.Size := ScF(13);
-  C.Font.Style := [fsBold];
-  AddCatStr := I18n.T('main.addCategory');
-  AddCatW := C.TextWidth(AddCatStr) + Sc(28);
-  if AddCatW < Sc(128) then AddCatW := Sc(128);
+  // 3. Dedicated Header Row 2: Full-width Category Tabs strip (+ "+ Category" button only in Design Mode)
+  AddCatW := 0;
+  AddCatStr := '';
+  if FDesignMode then
+  begin
+    C.Font.Size := ScF(13);
+    C.Font.Style := [fsBold];
+    AddCatStr := I18n.T('main.addCategory');
+    AddCatW := C.TextWidth(AddCatStr) + Sc(28);
+    if AddCatW < Sc(128) then AddCatW := Sc(128);
+  end;
 
   C.Font.Size := ScF(17);
   C.Font.Style := [fsBold];
@@ -3028,7 +3308,10 @@ begin
     TabWidths[I] := TabW;
   end;
 
-  AvailTabsW := W - MarginX * 2 - AddCatW - Sc(24);
+  if FDesignMode then
+    AvailTabsW := W - MarginX * 2 - AddCatW - Sc(24)
+  else
+    AvailTabsW := W - MarginX * 2 - Sc(12);
   if AvailTabsW < Sc(240) then AvailTabsW := Sc(240);
 
   FirstVisTab := 0;
@@ -3121,19 +3404,22 @@ begin
     CurX := CurX + Sc(22);
   end;
 
-  C.Font.Size := ScF(13);
-  C.Font.Style := [fsBold];
-  if CurX + Sc(6) + AddCatW > W - MarginX then
-    FAddCatRect := Rect(W - MarginX - AddCatW, Sc(90), W - MarginX, Sc(130))
-  else
-    FAddCatRect := Rect(CurX + Sc(6), Sc(90), CurX + Sc(6) + AddCatW, Sc(130));
-  C.StretchDraw(FAddCatRect, FTopBtnGlass);
-  C.Brush.Style := bsClear;
-  C.Pen.Color := $52525B;
-  C.Pen.Width := 1;
-  C.RoundRect(FAddCatRect, RadBtn, RadBtn);
-  DrawOutlinedText(C, FAddCatRect.Left + (AddCatW - C.TextWidth(AddCatStr)) div 2,
-    FAddCatRect.Top + ((FAddCatRect.Bottom - FAddCatRect.Top) - C.TextHeight(AddCatStr)) div 2, AddCatStr, clWhite);
+  if FDesignMode then
+  begin
+    C.Font.Size := ScF(13);
+    C.Font.Style := [fsBold];
+    if CurX + Sc(6) + AddCatW > W - MarginX then
+      FAddCatRect := Rect(W - MarginX - AddCatW, Sc(90), W - MarginX, Sc(130))
+    else
+      FAddCatRect := Rect(CurX + Sc(6), Sc(90), CurX + Sc(6) + AddCatW, Sc(130));
+    C.StretchDraw(FAddCatRect, FTopBtnGlass);
+    C.Brush.Style := bsClear;
+    C.Pen.Color := $52525B;
+    C.Pen.Width := 1;
+    C.RoundRect(FAddCatRect, RadBtn, RadBtn);
+    DrawOutlinedText(C, FAddCatRect.Left + (AddCatW - C.TextWidth(AddCatStr)) div 2,
+      FAddCatRect.Top + ((FAddCatRect.Bottom - FAddCatRect.Top) - C.TextHeight(AddCatStr)) div 2, AddCatStr, clWhite);
+  end;
 
   if Length(FSubmenuStack) > 0 then
   begin
@@ -3148,52 +3434,63 @@ begin
   Cols := GetGridCols;
   VisRows := GetGridVisibleRows;
   EnsureSelectedRowVisible;
-  StartX := MarginX;
+  StartX := GetGridLeftX;
   StartY := GetGridStartY;
   ScrollPx := Round(FScrollOffsetY);
   Placements := ComputeBentoLayout(Cols, TotalRows);
 
-  // Clip smoothly to the grid viewport (leaving headroom for zoomed/glowing focused tile)
-  C.ClipRect := Rect(0, StartY - Sc(14), W, H - Sc(54));
-  C.Clipping := True;
-
-  SelDrawIdx := -1;
-  SelBaseR := Rect(0, 0, 0, 0);
-
-  // Pass 1: draw non-selected tiles
-  for I := 0 to High(Placements) do
+  if Length(Placements) = 0 then
   begin
-    P := Placements[I];
-    TileW := P.ColSpan * TileSz + (P.ColSpan - 1) * TileGp;
-    TileH := P.RowSpan * TileSz + (P.RowSpan - 1) * TileGp;
-    TileTop := StartY + P.Row * (TileSz + TileGp) - ScrollPx;
+    C.Font.Name := 'Segoe UI';
+    C.Font.Size := ScF(15);
+    C.Font.Style := [fsBold];
+    EmptyHintStr := I18n.T('main.emptyCategoryHint');
+    DrawOutlinedText(C, (W - C.TextWidth(EmptyHintStr)) div 2, StartY + (H - StartY - Sc(100)) div 2, EmptyHintStr, $D4D4D8);
+  end
+  else
+  begin
+    // Clip smoothly to the grid viewport (leaving headroom for zoomed/glowing focused tile)
+    C.ClipRect := Rect(0, StartY - Sc(16), W, H - Sc(54));
+    C.Clipping := True;
 
-    if (TileTop + TileH < StartY - Sc(14)) or (TileTop > H - Sc(54)) then
-      Continue;
+    SelDrawIdx := -1;
+    SelBaseR := Rect(0, 0, 0, 0);
 
-    R := Rect(
-      StartX + P.Col * (TileSz + TileGp),
-      TileTop,
-      StartX + P.Col * (TileSz + TileGp) + TileW,
-      TileTop + TileH
-    );
-    IsSelected := (not FFocusOnTabs) and (P.Index = FSelectedTileIndex);
-    if IsSelected then
+    // Pass 1: draw non-selected tiles
+    for I := 0 to High(Placements) do
     begin
-      SelDrawIdx := I;
-      SelBaseR := R;
-      Continue;
+      P := Placements[I];
+      TileW := P.ColSpan * TileSz + (P.ColSpan - 1) * TileGp;
+      TileH := P.RowSpan * TileSz + (P.RowSpan - 1) * TileGp;
+      TileTop := StartY + P.Row * (TileSz + TileGp) - ScrollPx;
+
+      if (TileTop + TileH < StartY - Sc(16)) or (TileTop > H - Sc(54)) then
+        Continue;
+
+      R := Rect(
+        StartX + P.Col * (TileSz + TileGp),
+        TileTop,
+        StartX + P.Col * (TileSz + TileGp) + TileW,
+        TileTop + TileH
+      );
+      IsSelected := (not FFocusOnTabs) and (P.Index = FSelectedTileIndex);
+      if IsSelected then
+      begin
+        SelDrawIdx := I;
+        SelBaseR := R;
+        Continue;
+      end;
+
+      DrawSingleTile(C, P, R, False, TileSz, TileGp, IconSz, TitleFontSz, IconTopPad, TitleBottomOff, FocusCol, ReorderCol);
     end;
 
-    DrawSingleTile(C, P, R, False, TileSz, TileGp, IconSz, TitleFontSz, IconTopPad, TitleBottomOff, FocusCol, ReorderCol);
+    // Pass 2: draw focused tile LAST on top with smooth zoom & glowing halo
+    if SelDrawIdx >= 0 then
+      DrawSingleTile(C, Placements[SelDrawIdx], SelBaseR, True, TileSz, TileGp, IconSz, TitleFontSz, IconTopPad, TitleBottomOff, FocusCol, ReorderCol);
+
+    C.Clipping := False;
+    C.ClipRect := Rect(0, 0, W, H);
   end;
-
-  // Pass 2: draw focused tile LAST on top with smooth zoom & glowing halo
-  if SelDrawIdx >= 0 then
-    DrawSingleTile(C, Placements[SelDrawIdx], SelBaseR, True, TileSz, TileGp, IconSz, TitleFontSz, IconTopPad, TitleBottomOff, FocusCol, ReorderCol);
-
-  C.Clipping := False;
-  C.ClipRect := Rect(0, 0, W, H);
 
   // Subtle vertical scroll indicators if grid has more rows than fit on screen
   C.Font.Size := ScF(16);
@@ -3205,6 +3502,7 @@ begin
 
   DrawBottomHints(C, W, H);
   if FShowPowerOverlay then DrawPowerOverlay(C, W, H);
+  if FShowContextMenu then DrawContextMenuOverlay(C, W, H);
   if FPendingMinimize and (FLaunchingTitle <> '') then DrawLaunchingOverlay(C, W, H);
   if (FToastMsg <> '') and (GetTickCount64 < FToastExpireTick) then DrawToastOverlay(C, W, H);
 end;
@@ -3329,15 +3627,30 @@ begin
     end;
   end;
 
-  case FInputMgr.ActiveMode of
-    idmKeyboard:
-      HintLine := I18n.T('main.hintKeyboard');
-    idmGamepad:
-      HintLine := I18n.T('main.hintGamepad');
-    idmRemote:
-      HintLine := I18n.T('main.hintRemote');
+  if FDesignMode then
+  begin
+    case FInputMgr.ActiveMode of
+      idmKeyboard:
+        HintLine := I18n.T('main.hintKeyboard');
+      idmGamepad:
+        HintLine := I18n.T('main.hintGamepad');
+      idmRemote:
+        HintLine := I18n.T('main.hintRemote');
+    end;
+    DrawOutlinedText(aCanvas, MarginX, HintY, HintLine, RGBToColor(251, 191, 36));
+  end
+  else
+  begin
+    case FInputMgr.ActiveMode of
+      idmKeyboard:
+        HintLine := I18n.T('main.hintKeyboardView');
+      idmGamepad:
+        HintLine := I18n.T('main.hintGamepadView');
+      idmRemote:
+        HintLine := I18n.T('main.hintRemoteView');
+    end;
+    DrawOutlinedText(aCanvas, MarginX, HintY, HintLine, clWhite);
   end;
-  DrawOutlinedText(aCanvas, MarginX, HintY, HintLine, clWhite);
 end;
 
 procedure TMainForm.DrawPowerOverlay(aCanvas: TCanvas; aW, aH: Integer);
@@ -3401,6 +3714,106 @@ begin
       TextCol := RGBToColor(251, 191, 36)
     else
       TextCol := clWhite;
+    DrawOutlinedText(aCanvas, RowR.Left + Sc(20), RowR.Top + (OvlRowH - aCanvas.TextHeight(Labels[I])) div 2, Labels[I], TextCol);
+  end;
+end;
+
+procedure TMainForm.DrawContextMenuOverlay(aCanvas: TCanvas; aW, aH: Integer);
+var
+  Labels: array[0..5] of string;
+  BoxR, RowR: TRect;
+  I, ItemCount, OvlHalfW, OvlHalfH, OvlPad, OvlTopOff, OvlRowStep, OvlRowH, RadOvl, RadRow, MaxTitleW: Integer;
+  TitleStr, DesignLabel: string;
+  FocusCol, TextCol: TColor;
+begin
+  if FDesignMode then
+    DesignLabel := I18n.T('main.ctxExitDesign')
+  else
+    DesignLabel := I18n.T('main.ctxEnterDesign');
+
+  if FContextHasTile and (FSelectedTileIndex >= 0) and (FSelectedTileIndex < GetCurrentItemsCount) then
+  begin
+    TitleStr := GetCurrentItem(FSelectedTileIndex).Title;
+    ItemCount := 6;
+    Labels[0] := I18n.T('main.ctxEdit');
+    Labels[1] := I18n.T('main.ctxReorder');
+    Labels[2] := I18n.T('main.ctxDelete');
+    Labels[3] := DesignLabel;
+    Labels[4] := I18n.T('main.ctxSettings');
+    Labels[5] := I18n.T('main.ctxCancel');
+  end
+  else
+  begin
+    TitleStr := I18n.T('main.ctxTitleFallback');
+    ItemCount := 3;
+    Labels[0] := DesignLabel;
+    Labels[1] := I18n.T('main.ctxSettings');
+    Labels[2] := I18n.T('main.ctxCancel');
+  end;
+
+  OvlHalfW := Sc(260);
+  OvlPad := Sc(28);
+  OvlTopOff := Sc(84);
+  OvlRowStep := Sc(62);
+  OvlRowH := Sc(52);
+  OvlHalfH := (OvlTopOff + ItemCount * OvlRowStep + Sc(18)) div 2;
+  RadOvl := Sc(20);
+  if RadOvl < 12 then RadOvl := 12;
+  RadRow := Sc(12);
+  if RadRow < 8 then RadRow := 8;
+
+  FocusCol := HexToColorDef(FConfig.Settings.AccentColorHex, RGBToColor(56, 189, 248));
+  BoxR := Rect(aW div 2 - OvlHalfW, aH div 2 - OvlHalfH, aW div 2 + OvlHalfW, aH div 2 + OvlHalfH);
+  aCanvas.StretchDraw(BoxR, FOverlayGlass);
+  aCanvas.Brush.Style := bsClear;
+  aCanvas.Pen.Color := $71717A;
+  aCanvas.Pen.Width := Sc(2);
+  if aCanvas.Pen.Width < 2 then aCanvas.Pen.Width := 2;
+  aCanvas.RoundRect(BoxR, RadOvl, RadOvl);
+
+  aCanvas.Font.Size := ScF(20);
+  aCanvas.Font.Style := [fsBold];
+  MaxTitleW := (BoxR.Right - BoxR.Left) - OvlPad * 2;
+  if aCanvas.TextWidth(TitleStr) > MaxTitleW then
+  begin
+    while (Length(TitleStr) > 3) and (aCanvas.TextWidth(TitleStr + '...') > MaxTitleW) do
+      Delete(TitleStr, Length(TitleStr), 1);
+    TitleStr := TitleStr + '...';
+  end;
+  DrawOutlinedText(aCanvas, BoxR.Left + OvlPad, BoxR.Top + Sc(24), TitleStr, clWhite);
+
+  aCanvas.Font.Size := ScF(15);
+  aCanvas.Font.Style := [fsBold];
+  for I := 0 to ItemCount - 1 do
+  begin
+    RowR := Rect(BoxR.Left + OvlPad, BoxR.Top + OvlTopOff + I * OvlRowStep, BoxR.Right - OvlPad, BoxR.Top + OvlTopOff + I * OvlRowStep + OvlRowH);
+    aCanvas.Brush.Style := bsSolid;
+    if I = FContextSelection then
+    begin
+      aCanvas.Brush.Color := $27272A;
+      if (FContextHasTile and (I = 2)) then
+        aCanvas.Pen.Color := RGBToColor(244, 63, 94)
+      else if ((FContextHasTile and (I = 3)) or ((not FContextHasTile) and (I = 0))) then
+        aCanvas.Pen.Color := RGBToColor(245, 158, 11)
+      else
+        aCanvas.Pen.Color := FocusCol;
+    end
+    else
+    begin
+      aCanvas.Brush.Color := $1E1B1B;
+      aCanvas.Pen.Color := $3F3F46;
+    end;
+    aCanvas.Pen.Width := Sc(2);
+    if aCanvas.Pen.Width < 2 then aCanvas.Pen.Width := 2;
+    aCanvas.RoundRect(RowR, RadRow, RadRow);
+
+    if FContextHasTile and (I = 2) then
+      TextCol := RGBToColor(251, 113, 133)
+    else if ((FContextHasTile and (I = 3)) or ((not FContextHasTile) and (I = 0))) then
+      TextCol := RGBToColor(251, 191, 36)
+    else
+      TextCol := clWhite;
+
     DrawOutlinedText(aCanvas, RowR.Left + Sc(20), RowR.Top + (OvlRowH - aCanvas.TextHeight(Labels[I])) div 2, Labels[I], TextCol);
   end;
 end;

@@ -5598,12 +5598,29 @@ begin
   case aAction of
     naUp:
       begin
-        if FFocusIdx > 0 then Dec(FFocusIdx);
+        if (FFocusIdx = 12) and (FSelectedTabRow > 0) then
+          Dec(FSelectedTabRow)
+        else if FFocusIdx > 0 then
+        begin
+          Dec(FFocusIdx);
+          if (FFocusIdx = 12) and (Length(FConfig.Tabs) > 0) then
+          begin
+            if (FSelectedTabRow < 0) or (FSelectedTabRow > High(FConfig.Tabs)) then
+              FSelectedTabRow := High(FConfig.Tabs);
+          end;
+        end;
         EnsureSettingsRowVisible;
       end;
     naDown:
       begin
-        if FFocusIdx < 14 then Inc(FFocusIdx);
+        if (FFocusIdx = 12) and (FSelectedTabRow < High(FConfig.Tabs)) then
+          Inc(FSelectedTabRow)
+        else if FFocusIdx < 14 then
+        begin
+          Inc(FFocusIdx);
+          if (FFocusIdx = 12) and (Length(FConfig.Tabs) > 0) then
+            FSelectedTabRow := 0;
+        end;
         EnsureSettingsRowVisible;
       end;
     naLeft:
@@ -5662,6 +5679,16 @@ begin
       if FSettingsScroll > 0 then
         Dec(FSettingsScroll);
     end;
+    Handled := True;
+    FPaintBox.Invalidate;
+  end
+  else if (MousePos.Y >= 388) and (MousePos.Y <= 548) and (Length(FConfig.Tabs) > 0) then
+  begin
+    if (WheelDelta < 0) and (FSelectedTabRow < High(FConfig.Tabs)) then
+      Inc(FSelectedTabRow)
+    else if (WheelDelta > 0) and (FSelectedTabRow > 0) then
+      Dec(FSelectedTabRow);
+    FFocusIdx := 12;
     Handled := True;
     FPaintBox.Invalidate;
   end;
@@ -6017,6 +6044,21 @@ begin
     else
       CountStr := I18n.Fmt('settings.itemsPlural', ['count', IntToStr(Cnt)]);
     C.TextOut(54, R.Top + 6, IntToStr(I + 1) + '.  ' + FConfig.Tabs[I].LabelText + '   (' + CountStr + ')');
+  end;
+
+  // Scroll indicators for categories viewport when more than 4 categories exist
+  C.Brush.Style := bsClear;
+  C.Font.Size := 13;
+  C.Font.Style := [fsBold];
+  if StartIdx > 0 then
+  begin
+    C.Font.Color := FocusCol;
+    C.TextOut(Width - 24, 392, '^');
+  end;
+  if EndIdx < High(FConfig.Tabs) then
+  begin
+    C.Font.Color := FocusCol;
+    C.TextOut(Width - 24, 524, 'v');
   end;
 
   // Row 13: 4 Category action buttons (+ New | Move Up | Move Down | Delete)

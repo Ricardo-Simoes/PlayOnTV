@@ -32,13 +32,19 @@ Download the latest package for your system from the **Releases** page:
 - **Arch Linux**: Build directly using `packaging/arch/PKGBUILD`.
 
 ## Controls & Shortcuts
-- **Arrows / D-Pad + Enter / A**: 2D spatial navigation across Bento tiles (press **Up** from the top row to focus category tabs) and launch apps, open submenus, or trigger **Add App**.
-- **T** / **R3** (Gamepad) / **F6**: Cycle the focused tile size (`1x1` → `2x1` → `1x2` → `2x2`).
+PlayOnTV starts in **clean daily-use mode** (immutable layout: no "+ Add App" tile, no "+ Category" button, and tile-editing shortcuts disabled to prevent accidental changes; **System Settings** stays always accessible).
+- **Arrows / D-Pad + Enter / A**: 2D spatial navigation across Bento tiles (press **Up** from the top row to focus category tabs) and launch apps or open submenus.
 - **Q / E**, **Tab**, **LB / RB**, or **CH- / CH+**: Switch category tabs.
-- **R** / **L3** (Gamepad) / **F5**: Toggle **Reorder Mode** (move tiles with Arrows/D-Pad, move a tile to another category with **Q / E** or **LB / RB**, or reorder category tabs when focused).
-- **M**: Open the Add / Edit dialog (**Application**, **URL / PWA**, **Submenu**) with **Tile Size** and **Online Cover Studio**.
-- **Delete**: Remove selected item · **C**: New Category · **S**: Settings.
-- **P**: Power Menu (**0** Exit App, **1** Sleep / Standby, **2** Reboot, **3** Power Off, **4** Scheduled Sleep Timer, **5 / Esc** Cancel).
+- **S** (Keyboard) / **Select** (Gamepad) / **Yellow** (TV Remote): Open **System Settings** directly from any mode.
+- **Hold X** (Gamepad, ~0.5s) / **INFO** (TV Remote) / **I**, **Context Menu**, or **Right-Click**: Open the **Tile Context Menu** (**Edit**, **Reorder**, **Delete**, **Enter / Exit Design Mode**, **Settings**).
+- **D** (Keyboard) or **Tile Context Menu → Enter Design Mode**: Toggle **Design Mode** (press **D**, **Esc**, or **B** at root to exit back to locked daily view).
+- **Inside Design Mode**:
+  - **Add App** tile & **+ Category [C]** button become visible.
+  - **T** / **R3** (Gamepad) / **F6**: Cycle the focused tile size (`1x1` → `2x1` → `1x2` → `2x2`).
+  - **R** / **L3** (Gamepad) / **F5**: Toggle **Reorder Mode** (move tiles with Arrows/D-Pad, move a tile to another category with **Q / E** or **LB / RB**, or reorder category tabs when focused).
+  - **M** / **Y** (Gamepad) / **Red**: Open the Add / Edit dialog (**Application**, **URL / PWA**, **Submenu**) with **Tile Size** and **Online Cover Studio**.
+  - **Delete**: Remove selected item · **C** / **X** / **Green**: New Category · **S** / **Select** / **Yellow**: Settings.
+- **P** / **Start** / **Power**: Power Menu (**0** Exit App, **1** Sleep / Standby, **2** Reboot, **3** Power Off, **4** Scheduled Sleep Timer, **5 / Esc** Cancel).
 - **Hold Back + Start (1s)** (Gamepad): Emergency shortcut from any running game or background state to bring PlayOnTV back to fullscreen and reclaim gamepad control (without closing the game).
 - **CLI Utilities**:
   - `PlayOnTV --kill-browser` (or `-k`): Closes the active PWA/external app and returns focus to PlayOnTV.
