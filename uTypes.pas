@@ -14,6 +14,8 @@ interface
 uses
   Classes, SysUtils, fpjson, jsonparser, Graphics, uI18n;
 
+{$I version.inc}
+
 type
   TInputDeviceMode = (idmKeyboard, idmGamepad, idmRemote);
 
@@ -107,6 +109,8 @@ type
     ShowHeaderStatus: Boolean;
     PreventScreenSleep: Boolean;
     UiSoundsEnabled: Boolean;
+    AutoCheckUpdates: Boolean;
+    SkippedUpdateVersion: string;
   end;
 
   TLauncherConfig = class
@@ -854,6 +858,8 @@ begin
   Settings.ShowHeaderStatus := True;
   Settings.PreventScreenSleep := True;
   Settings.UiSoundsEnabled := True;
+  Settings.AutoCheckUpdates := True;
+  Settings.SkippedUpdateVersion := '';
 end;
 
 destructor TLauncherConfig.Destroy;
@@ -975,6 +981,8 @@ begin
           Settings.ShowHeaderStatus := SetObj.Get('showHeaderStatus', True);
           Settings.PreventScreenSleep := SetObj.Get('preventScreenSleep', True);
           Settings.UiSoundsEnabled := SetObj.Get('uiSoundsEnabled', True);
+          Settings.AutoCheckUpdates := SetObj.Get('autoCheckUpdates', True);
+          Settings.SkippedUpdateVersion := Trim(SetObj.Get('skippedUpdateVersion', ''));
         end;
 
         TabsNode := Root.Find('tabs');
@@ -1065,7 +1073,7 @@ begin
   try
     try
       Root.Add('appName', 'PlayOnTV');
-      Root.Add('version', '1.5.1');
+      Root.Add('version', APP_VERSION);
 
       SetObj := TJSONObject.Create;
       SetObj.Add('language', Settings.Language);
@@ -1081,6 +1089,8 @@ begin
       SetObj.Add('showHeaderStatus', Settings.ShowHeaderStatus);
       SetObj.Add('preventScreenSleep', Settings.PreventScreenSleep);
       SetObj.Add('uiSoundsEnabled', Settings.UiSoundsEnabled);
+      SetObj.Add('autoCheckUpdates', Settings.AutoCheckUpdates);
+      SetObj.Add('skippedUpdateVersion', Settings.SkippedUpdateVersion);
       Root.Add('settings', SetObj);
 
       TabsArr := TJSONArray.Create;

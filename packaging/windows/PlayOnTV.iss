@@ -19,6 +19,8 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -59,3 +61,4 @@ Name: "{autodesktop}\PlayOnTV"; Filename: "{app}\PlayOnTV.exe"; IconFilename: "{
 
 [Run]
 Filename: "{app}\PlayOnTV.exe"; Description: "{cm:LaunchProgram,PlayOnTV}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\PlayOnTV.exe"; Flags: nowait postinstall skipifnotsilent

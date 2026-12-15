@@ -39,7 +39,17 @@ function ShowItemEditorDialog(
 
 function ShowSettingsAndTabsDialog(
   AOwner: TComponent;
-  Config: TLauncherConfig
+  Config: TLauncherConfig;
+  const AInitialUpdateInfo: TUpdateCheckInfo;
+  out ExitAppRequested: Boolean
+): Boolean;
+
+function ShowUpdate10FootDialog(
+  AOwner: TComponent;
+  aConfig: TLauncherConfig;
+  const AInitialInfo: TUpdateCheckInfo;
+  AAutoCheckIfEmpty: Boolean;
+  out RequestAppExit: Boolean
 ): Boolean;
 
 function ShowMessage10FootDialog(
@@ -372,12 +382,14 @@ type
     FBrowserIdx: Integer;
     FChanged: Boolean;
     FStartOnBoot: Boolean;
-    FFocusIdx: Integer; // 0..11 settings rows, 12: category list, 13: category action buttons, 14: Apply & Close
+    FFocusIdx: Integer; // 0..13 settings rows, 14: category list, 15: category action buttons, 16: Apply & Close
     FSettingsScroll: Integer;
     FSelectedTabRow: Integer;
     FCatBtnIdx: Integer; // 0: + New, 1: Move Up, 2: Move Down, 3: Delete
     FBackups: TBackupFileList;
     FBackupSelIdx: Integer; // 0..High(FBackups): saved archive, Length(FBackups): Browse archive...
+    FUpdateInfo: TUpdateCheckInfo;
+    FExitAppRequested: Boolean;
     procedure RefreshBackupsList;
     procedure SyncBrowserIndex;
     procedure CycleLanguage(Delta: Integer);
@@ -389,6 +401,8 @@ type
     procedure ToggleAutostart;
     procedure TogglePreventScreenSleep;
     procedure ToggleUiSounds;
+    procedure ToggleAutoCheckUpdates;
+    procedure RunCheckUpdates;
     procedure CycleRestoreChoice(Delta: Integer);
     procedure RunFullBackup;
     procedure RunQuickRestore;
@@ -402,9 +416,49 @@ type
       MousePos: TPoint; var Handled: Boolean);
     procedure OnKeyDownSettings(Sender: TObject; var Key: Word; Shift: TShiftState);
   public
-    constructor Create10Foot(AOwner: TComponent; aConfig: TLauncherConfig);
+    constructor Create10Foot(AOwner: TComponent; aConfig: TLauncherConfig;
+      const AInitialUpdateInfo: TUpdateCheckInfo);
     destructor Destroy; override;
     property Changed: Boolean read FChanged;
+    property ExitAppRequested: Boolean read FExitAppRequested;
+  end;
+
+  TUpdate10FootForm = class(TForm)
+  private
+    FPaintBox: TPaintBox;
+    FInput: TInputManager;
+    FConfig: TLauncherConfig;
+    FInfo: TUpdateCheckInfo;
+    FCheckThread: TUpdateCheckThread;
+    FDownloadThread: TUpdateDownloadThread;
+    FPollTimer: TTimer;
+    FAnimPhase: Integer;
+    FStatusMsg: string;
+    FIsError: Boolean;
+    FConfigChanged: Boolean;
+    FRequestAppExit: Boolean;
+    FBtnIdx: Integer;
+    FBtnCount: Integer;
+    FBtnRects: array[0..2] of TRect;
+    function CanAutoInstallWindows: Boolean;
+    procedure UpdateButtonCount;
+    procedure StartCheck;
+    procedure StartDownload;
+    procedure CancelWorkers;
+    function BuildWrappedNotes(C: TCanvas; MaxW: Integer): TStringList;
+    procedure OnShowUpdate(Sender: TObject);
+    procedure OnPollTimer(Sender: TObject);
+    procedure ActivateSelectedButton;
+    procedure HandleNavUpdate(Sender: TObject; aAction: TNavAction);
+    procedure OnPaintUpdate(Sender: TObject);
+    procedure OnMouseUpdate(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure OnKeyDownUpdate(Sender: TObject; var Key: Word; Shift: TShiftState);
+  public
+    constructor CreateUpdate(AOwner: TComponent; aConfig: TLauncherConfig;
+      const AInitialInfo: TUpdateCheckInfo; AAutoCheckIfEmpty: Boolean);
+    destructor Destroy; override;
+    property ConfigChanged: Boolean read FConfigChanged;
+    property RequestAppExit: Boolean read FRequestAppExit;
   end;
 
   // 10-foot gamepad/remote/keyboard/mouse confirmation & message overlay.
@@ -5156,14 +5210,20 @@ const
     'Sky Blue', 'Emerald', 'Amber Gold', 'Rose',
     'Violet', 'Pink', 'Teal', 'Crimson', 'White'
   );
-  SETTINGS_ROW_COUNT = 12;
+  SETTINGS_ROW_COUNT = 14;
+  SETTINGS_IDX_CAT_LIST = SETTINGS_ROW_COUNT;
+  SETTINGS_IDX_CAT_BTNS = SETTINGS_ROW_COUNT + 1;
+  SETTINGS_IDX_APPLY = SETTINGS_ROW_COUNT + 2;
   SETTINGS_VIS_ROWS = 5;
   SETTINGS_MAX_VIS_TABS = 4;
 
-constructor TSettings10FootForm.Create10Foot(AOwner: TComponent; aConfig: TLauncherConfig);
+constructor TSettings10FootForm.Create10Foot(AOwner: TComponent; aConfig: TLauncherConfig;
+  const AInitialUpdateInfo: TUpdateCheckInfo);
 begin
   inherited CreateNew(AOwner);
   FConfig := aConfig;
+  FUpdateInfo := AInitialUpdateInfo;
+  FExitAppRequested := False;
   FChanged := False;
   FStartOnBoot := IsAutostartEnabled;
   FConfig.Settings.StartOnBoot := FStartOnBoot;
@@ -5371,6 +5431,38 @@ begin
   FPaintBox.Invalidate;
 end;
 
+procedure TSettings10FootForm.ToggleAutoCheckUpdates;
+begin
+  FConfig.Settings.AutoCheckUpdates := not FConfig.Settings.AutoCheckUpdates;
+  FChanged := True;
+  FPaintBox.Invalidate;
+end;
+
+procedure TSettings10FootForm.RunCheckUpdates;
+var
+  ReqExit: Boolean;
+begin
+  ReqExit := False;
+  FInput.PausePolling(True);
+  try
+    if ShowUpdate10FootDialog(Self, FConfig, FUpdateInfo, True, ReqExit) then
+      FChanged := True;
+    if ReqExit then
+    begin
+      FExitAppRequested := True;
+      ModalResult := mrOk;
+      Exit;
+    end;
+  finally
+    if not FExitAppRequested then
+    begin
+      ActivateModalOverlayForm(Self);
+      FInput.PausePolling(False);
+      FPaintBox.Invalidate;
+    end;
+  end;
+end;
+
 procedure TSettings10FootForm.CycleRestoreChoice(Delta: Integer);
 var
   TotalChoices: Integer;
@@ -5539,8 +5631,10 @@ begin
     9: ToggleUiSounds;
     10: RunFullBackup;
     11: RunQuickRestore;
-    12: FFocusIdx := 13;
-    13:
+    12: ToggleAutoCheckUpdates;
+    13: RunCheckUpdates;
+    SETTINGS_IDX_CAT_LIST: FFocusIdx := SETTINGS_IDX_CAT_BTNS;
+    SETTINGS_IDX_CAT_BTNS:
       case FCatBtnIdx of
         0:
           begin
@@ -5587,7 +5681,7 @@ begin
             FChanged := True;
           end;
       end;
-    14:
+    SETTINGS_IDX_APPLY:
       ModalResult := mrOk;
   end;
   FPaintBox.Invalidate;
@@ -5598,12 +5692,12 @@ begin
   case aAction of
     naUp:
       begin
-        if (FFocusIdx = 12) and (FSelectedTabRow > 0) then
+        if (FFocusIdx = SETTINGS_IDX_CAT_LIST) and (FSelectedTabRow > 0) then
           Dec(FSelectedTabRow)
         else if FFocusIdx > 0 then
         begin
           Dec(FFocusIdx);
-          if (FFocusIdx = 12) and (Length(FConfig.Tabs) > 0) then
+          if (FFocusIdx = SETTINGS_IDX_CAT_LIST) and (Length(FConfig.Tabs) > 0) then
           begin
             if (FSelectedTabRow < 0) or (FSelectedTabRow > High(FConfig.Tabs)) then
               FSelectedTabRow := High(FConfig.Tabs);
@@ -5613,12 +5707,12 @@ begin
       end;
     naDown:
       begin
-        if (FFocusIdx = 12) and (FSelectedTabRow < High(FConfig.Tabs)) then
+        if (FFocusIdx = SETTINGS_IDX_CAT_LIST) and (FSelectedTabRow < High(FConfig.Tabs)) then
           Inc(FSelectedTabRow)
-        else if FFocusIdx < 14 then
+        else if FFocusIdx < SETTINGS_IDX_APPLY then
         begin
           Inc(FFocusIdx);
-          if (FFocusIdx = 12) and (Length(FConfig.Tabs) > 0) then
+          if (FFocusIdx = SETTINGS_IDX_CAT_LIST) and (Length(FConfig.Tabs) > 0) then
             FSelectedTabRow := 0;
         end;
         EnsureSettingsRowVisible;
@@ -5635,8 +5729,9 @@ begin
         8: TogglePreventScreenSleep;
         9: ToggleUiSounds;
         11: CycleRestoreChoice(-1);
-        12: if FSelectedTabRow > 0 then Dec(FSelectedTabRow);
-        13: if FCatBtnIdx > 0 then Dec(FCatBtnIdx);
+        12: ToggleAutoCheckUpdates;
+        SETTINGS_IDX_CAT_LIST: if FSelectedTabRow > 0 then Dec(FSelectedTabRow);
+        SETTINGS_IDX_CAT_BTNS: if FCatBtnIdx > 0 then Dec(FCatBtnIdx);
       end;
     naRight:
       case FFocusIdx of
@@ -5650,8 +5745,9 @@ begin
         8: TogglePreventScreenSleep;
         9: ToggleUiSounds;
         11: CycleRestoreChoice(1);
-        12: if FSelectedTabRow < High(FConfig.Tabs) then Inc(FSelectedTabRow);
-        13: if FCatBtnIdx < 3 then Inc(FCatBtnIdx);
+        12: ToggleAutoCheckUpdates;
+        SETTINGS_IDX_CAT_LIST: if FSelectedTabRow < High(FConfig.Tabs) then Inc(FSelectedTabRow);
+        SETTINGS_IDX_CAT_BTNS: if FCatBtnIdx < 3 then Inc(FCatBtnIdx);
       end;
     naConfirm: ActivateChoice;
     naBack: ModalResult := mrOk;
@@ -5688,7 +5784,7 @@ begin
       Inc(FSelectedTabRow)
     else if (WheelDelta > 0) and (FSelectedTabRow > 0) then
       Dec(FSelectedTabRow);
-    FFocusIdx := 12;
+    FFocusIdx := SETTINGS_IDX_CAT_LIST;
     Handled := True;
     FPaintBox.Invalidate;
   end;
@@ -5726,7 +5822,7 @@ begin
     if (I >= 0) and (I <= High(FConfig.Tabs)) then
     begin
       FSelectedTabRow := I;
-      FFocusIdx := 12;
+      FFocusIdx := SETTINGS_IDX_CAT_LIST;
     end;
     FPaintBox.Invalidate;
     Exit;
@@ -5739,7 +5835,7 @@ begin
     BtnIdx := (X - 36) div (BtnW + 12);
     if BtnIdx < 0 then BtnIdx := 0;
     if BtnIdx > 3 then BtnIdx := 3;
-    FFocusIdx := 13;
+    FFocusIdx := SETTINGS_IDX_CAT_BTNS;
     FCatBtnIdx := BtnIdx;
     ActivateChoice;
     Exit;
@@ -5748,7 +5844,7 @@ begin
   // Apply & Close button
   if Y >= Height - 74 then
   begin
-    FFocusIdx := 14;
+    FFocusIdx := SETTINGS_IDX_APPLY;
     ActivateChoice;
   end;
   FPaintBox.Invalidate;
@@ -5781,7 +5877,14 @@ begin
   C.Font.Color := clWhite;
   C.TextOut(36, 18, I18n.T('settings.title'));
 
-  // Scrollable Settings Viewport (5 visible rows out of 11)
+  // Current compiled app version on top-right of Settings header
+  C.Font.Size := 11;
+  C.Font.Style := [fsBold];
+  C.Font.Color := $A1A1AA;
+  BtnLbl := 'v' + NormalizeVersionStr(APP_VERSION);
+  C.TextOut(Width - 36 - C.TextWidth(BtnLbl), 26, BtnLbl);
+
+  // Scrollable Settings Viewport (5 visible rows out of SETTINGS_ROW_COUNT)
   for SlotIdx := 0 to SETTINGS_VIS_ROWS - 1 do
   begin
     RowIdx := FSettingsScroll + SlotIdx;
@@ -5954,6 +6057,36 @@ begin
             StateCol := clWhite;
           end;
         end;
+      12:
+        begin
+          LabelTxt := I18n.T('settings.autoUpdatesLabel');
+          HintTxt := I18n.T('settings.autostartToggleHint');
+          if FConfig.Settings.AutoCheckUpdates then
+          begin
+            ValTxt := '[X]  ' + I18n.T('settings.autostartEnabled');
+            StateCol := RGBToColor(74, 222, 128);
+          end
+          else
+          begin
+            ValTxt := '[ ]  ' + I18n.T('settings.autostartDisabled');
+            StateCol := $D4D4D8;
+          end;
+        end;
+      13:
+        begin
+          LabelTxt := I18n.T('settings.checkUpdatesLabel');
+          HintTxt := I18n.T('settings.checkUpdatesHint');
+          if FUpdateInfo.Success and FUpdateInfo.UpdateAvailable then
+          begin
+            ValTxt := I18n.Fmt('settings.updateAvailableVal', ['ver', FUpdateInfo.LatestVersion]);
+            StateCol := RGBToColor(74, 222, 128);
+          end
+          else
+          begin
+            ValTxt := I18n.Fmt('settings.currentVersionVal', ['ver', NormalizeVersionStr(APP_VERSION)]);
+            StateCol := RGBToColor(56, 189, 248);
+          end;
+        end;
     end;
 
     C.Brush.Style := bsClear;
@@ -6006,7 +6139,7 @@ begin
   // Scrollable Categories list (up to 4 visible rows)
   C.Font.Size := 13;
   C.Font.Style := [fsBold];
-  if FFocusIdx = 12 then C.Font.Color := FocusCol else C.Font.Color := $D4D4D8;
+  if FFocusIdx = SETTINGS_IDX_CAT_LIST then C.Font.Color := FocusCol else C.Font.Color := $D4D4D8;
   C.TextOut(36, 362, I18n.T('settings.categoriesLabel'));
 
   StartIdx := 0;
@@ -6024,7 +6157,7 @@ begin
     begin
       C.Brush.Color := $232834;
       C.Pen.Color := FocusCol;
-      if FFocusIdx = 12 then C.Pen.Width := 2 else C.Pen.Width := 1;
+      if FFocusIdx = SETTINGS_IDX_CAT_LIST then C.Pen.Width := 2 else C.Pen.Width := 1;
     end
     else
     begin
@@ -6061,7 +6194,7 @@ begin
     C.TextOut(Width - 24, 524, 'v');
   end;
 
-  // Row 13: 4 Category action buttons (+ New | Move Up | Move Down | Delete)
+  // Category action buttons (+ New | Move Up | Move Down | Delete)
   CatBtnLabels[0] := I18n.T('settings.btnNewCategory');
   CatBtnLabels[1] := I18n.T('settings.btnMoveUp');
   CatBtnLabels[2] := I18n.T('settings.btnMoveDown');
@@ -6073,7 +6206,7 @@ begin
     BX := 36 + I * (BtnW + 12);
     R := Rect(BX, 558, BX + BtnW, 606);
     C.Brush.Style := bsSolid;
-    if (FFocusIdx = 13) and (FCatBtnIdx = I) then
+    if (FFocusIdx = SETTINGS_IDX_CAT_BTNS) and (FCatBtnIdx = I) then
     begin
       if I = 3 then
       begin
@@ -6104,9 +6237,9 @@ begin
     C.TextOut(R.Left + (BtnW - C.TextWidth(BtnLbl)) div 2, R.Top + 13, BtnLbl);
   end;
 
-  // Row 14: Apply & Close
+  // Apply & Close
   C.Brush.Style := bsSolid;
-  if FFocusIdx = 14 then
+  if FFocusIdx = SETTINGS_IDX_APPLY then
   begin
     C.Brush.Color := FocusCol;
     C.Pen.Color := clWhite;
@@ -6127,6 +6260,590 @@ begin
   C.Font.Style := [fsBold];
   BtnLbl := I18n.T('settings.btnApplyClose');
   C.TextOut(Width - 280 + (244 - C.TextWidth(BtnLbl)) div 2, Height - 60, BtnLbl);
+end;
+
+{ TUpdate10FootForm }
+
+constructor TUpdate10FootForm.CreateUpdate(AOwner: TComponent; aConfig: TLauncherConfig;
+  const AInitialInfo: TUpdateCheckInfo; AAutoCheckIfEmpty: Boolean);
+begin
+  inherited CreateNew(AOwner);
+  FConfig := aConfig;
+  FInfo := AInitialInfo;
+  if FInfo.CurrentVersion = '' then
+    FInfo.CurrentVersion := NormalizeVersionStr(APP_VERSION);
+  FCheckThread := nil;
+  FDownloadThread := nil;
+  FAnimPhase := 0;
+  FStatusMsg := '';
+  FIsError := False;
+  FConfigChanged := False;
+  FRequestAppExit := False;
+  FBtnIdx := 0;
+  FBtnCount := 1;
+
+  ConfigureModalOverlayForm(Self, AOwner);
+  Width := 780;
+  Height := 520;
+  Color := $121216;
+  KeyPreview := True;
+  DoubleBuffered := True;
+
+  FPaintBox := TPaintBox.Create(Self);
+  FPaintBox.Parent := Self;
+  FPaintBox.Align := alClient;
+  FPaintBox.OnPaint := @OnPaintUpdate;
+  FPaintBox.OnMouseDown := @OnMouseUpdate;
+  OnShow := @OnShowUpdate;
+  OnKeyDown := @OnKeyDownUpdate;
+
+  FInput := TInputManager.Create(Self);
+  FInput.OnNavAction := @HandleNavUpdate;
+  FInput.PausePolling(True);
+
+  FPollTimer := TTimer.Create(Self);
+  FPollTimer.Interval := 120;
+  FPollTimer.OnTimer := @OnPollTimer;
+  FPollTimer.Enabled := False;
+
+  UpdateButtonCount;
+  if AAutoCheckIfEmpty and (not FInfo.Success) then
+    StartCheck;
+end;
+
+destructor TUpdate10FootForm.Destroy;
+begin
+  if Assigned(FPollTimer) then FPollTimer.Enabled := False;
+  CancelWorkers;
+  FInput.Free;
+  inherited Destroy;
+end;
+
+function TUpdate10FootForm.CanAutoInstallWindows: Boolean;
+begin
+  {$IFDEF WINDOWS}
+  Result := FInfo.Success and FInfo.UpdateAvailable and (Trim(FInfo.WindowsInstallerUrl) <> '');
+  {$ELSE}
+  Result := False;
+  {$ENDIF}
+end;
+
+procedure TUpdate10FootForm.UpdateButtonCount;
+begin
+  if Assigned(FCheckThread) or Assigned(FDownloadThread) then
+    FBtnCount := 1
+  else if not FInfo.Success then
+    FBtnCount := 2 // Retry, Close
+  else if not FInfo.UpdateAvailable then
+    FBtnCount := 1 // Close
+  else if CanAutoInstallWindows then
+    FBtnCount := 3 // Download & Install, Skip Version, Later
+  else
+    FBtnCount := 2; // Skip Version, Close
+  if FBtnIdx >= FBtnCount then FBtnIdx := 0;
+end;
+
+procedure TUpdate10FootForm.CancelWorkers;
+begin
+  if Assigned(FCheckThread) then
+  begin
+    FCheckThread.RequestCancel;
+    FreeAndNil(FCheckThread);
+  end;
+  if Assigned(FDownloadThread) then
+  begin
+    FDownloadThread.RequestCancel;
+    FreeAndNil(FDownloadThread);
+  end;
+  if Assigned(FPollTimer) then
+    FPollTimer.Enabled := False;
+end;
+
+procedure TUpdate10FootForm.StartCheck;
+begin
+  CancelWorkers;
+  FIsError := False;
+  FStatusMsg := I18n.T('update.checking');
+  FCheckThread := TUpdateCheckThread.CreateCheck;
+  FPollTimer.Enabled := True;
+  UpdateButtonCount;
+  FPaintBox.Invalidate;
+end;
+
+procedure TUpdate10FootForm.StartDownload;
+begin
+  if not CanAutoInstallWindows then Exit;
+  CancelWorkers;
+  FIsError := False;
+  FStatusMsg := I18n.Fmt('update.downloading', ['file', FInfo.WindowsInstallerName]);
+  FDownloadThread := TUpdateDownloadThread.CreateDownload(
+    FInfo.WindowsInstallerUrl,
+    FInfo.WindowsInstallerName
+  );
+  FPollTimer.Enabled := True;
+  UpdateButtonCount;
+  FPaintBox.Invalidate;
+end;
+
+procedure TUpdate10FootForm.OnShowUpdate(Sender: TObject);
+begin
+  ActivateModalOverlayForm(Self);
+  FInput.PausePolling(False);
+end;
+
+procedure TUpdate10FootForm.OnPollTimer(Sender: TObject);
+var
+  Done, Ok, WasCancelled: Boolean;
+  ResInfo: TUpdateCheckInfo;
+  SavedPath, ErrMsg: string;
+begin
+  Inc(FAnimPhase);
+  if Assigned(FCheckThread) then
+  begin
+    FCheckThread.ReadResult(Done, ResInfo);
+    if Done then
+    begin
+      FreeAndNil(FCheckThread);
+      FPollTimer.Enabled := False;
+      FInfo := ResInfo;
+      if FInfo.Success then
+      begin
+        FIsError := False;
+        FStatusMsg := '';
+      end
+      else
+      begin
+        FIsError := True;
+        FStatusMsg := FInfo.ErrorMessage;
+      end;
+      FBtnIdx := 0;
+      UpdateButtonCount;
+    end;
+    FPaintBox.Invalidate;
+    Exit;
+  end;
+
+  if Assigned(FDownloadThread) then
+  begin
+    FDownloadThread.ReadStatus(Done, Ok, WasCancelled, SavedPath, ErrMsg);
+    if Done then
+    begin
+      FreeAndNil(FDownloadThread);
+      FPollTimer.Enabled := False;
+      if Ok and (not WasCancelled) then
+      begin
+        if LaunchWindowsUpdateInstaller(SavedPath, ErrMsg) then
+        begin
+          FRequestAppExit := True;
+          ModalResult := mrOk;
+          Exit;
+        end
+        else
+        begin
+          FIsError := True;
+          FStatusMsg := ErrMsg;
+        end;
+      end
+      else if WasCancelled then
+      begin
+        FIsError := False;
+        FStatusMsg := I18n.T('update.downloadCancelled');
+      end
+      else
+      begin
+        FIsError := True;
+        FStatusMsg := ErrMsg;
+      end;
+      UpdateButtonCount;
+    end;
+    FPaintBox.Invalidate;
+  end;
+end;
+
+function TUpdate10FootForm.BuildWrappedNotes(C: TCanvas; MaxW: Integer): TStringList;
+var
+  RawLines: TStringList;
+  I, J: Integer;
+  Para, WordStr, CurLine, TestLine: string;
+  Words: TStringList;
+begin
+  Result := TStringList.Create;
+  RawLines := TStringList.Create;
+  Words := TStringList.Create;
+  try
+    RawLines.Text := Trim(FInfo.ReleaseNotes);
+    if RawLines.Count = 0 then
+    begin
+      Result.Add(I18n.T('update.noNotes'));
+      Exit;
+    end;
+    for I := 0 to RawLines.Count - 1 do
+    begin
+      if Result.Count >= 8 then Break;
+      Para := Trim(RawLines[I]);
+      // Strip common Markdown heading prefixes cleanly for 10-foot display
+      while (Length(Para) > 0) and (Para[1] = '#') do
+        Delete(Para, 1, 1);
+      Para := Trim(Para);
+      if Para = '' then Continue;
+      Words.Delimiter := ' ';
+      Words.StrictDelimiter := True;
+      Words.DelimitedText := Para;
+      CurLine := '';
+      for J := 0 to Words.Count - 1 do
+      begin
+        WordStr := Words[J];
+        if WordStr = '' then Continue;
+        if CurLine = '' then TestLine := WordStr else TestLine := CurLine + ' ' + WordStr;
+        if (C.TextWidth(TestLine) > MaxW) and (CurLine <> '') then
+        begin
+          Result.Add(CurLine);
+          if Result.Count >= 8 then Break;
+          CurLine := WordStr;
+        end
+        else
+          CurLine := TestLine;
+      end;
+      if (CurLine <> '') and (Result.Count < 8) then
+        Result.Add(CurLine);
+    end;
+  finally
+    Words.Free;
+    RawLines.Free;
+  end;
+end;
+
+procedure TUpdate10FootForm.ActivateSelectedButton;
+begin
+  if Assigned(FCheckThread) or Assigned(FDownloadThread) then
+  begin
+    CancelWorkers;
+    FStatusMsg := I18n.T('update.downloadCancelled');
+    FIsError := False;
+    UpdateButtonCount;
+    FPaintBox.Invalidate;
+    Exit;
+  end;
+
+  if not FInfo.Success then
+  begin
+    if FBtnIdx = 0 then
+      StartCheck
+    else
+      ModalResult := mrCancel;
+    Exit;
+  end;
+
+  if not FInfo.UpdateAvailable then
+  begin
+    ModalResult := mrOk;
+    Exit;
+  end;
+
+  if CanAutoInstallWindows then
+  begin
+    case FBtnIdx of
+      0: StartDownload;
+      1:
+        begin
+          if Assigned(FConfig) then
+            FConfig.Settings.SkippedUpdateVersion := FInfo.LatestVersion;
+          FConfigChanged := True;
+          ModalResult := mrOk;
+        end;
+      else
+        ModalResult := mrCancel;
+    end;
+  end
+  else
+  begin
+    if FBtnIdx = 0 then
+    begin
+      if Assigned(FConfig) then
+        FConfig.Settings.SkippedUpdateVersion := FInfo.LatestVersion;
+      FConfigChanged := True;
+      ModalResult := mrOk;
+    end
+    else
+      ModalResult := mrCancel;
+  end;
+end;
+
+procedure TUpdate10FootForm.HandleNavUpdate(Sender: TObject; aAction: TNavAction);
+begin
+  case aAction of
+    naLeft, naUp:
+      if FBtnCount > 1 then
+        FBtnIdx := (FBtnIdx + FBtnCount - 1) mod FBtnCount;
+    naRight, naDown:
+      if FBtnCount > 1 then
+        FBtnIdx := (FBtnIdx + 1) mod FBtnCount;
+    naConfirm:
+      ActivateSelectedButton;
+    naBack:
+      begin
+        if Assigned(FDownloadThread) or Assigned(FCheckThread) then
+        begin
+          CancelWorkers;
+          FStatusMsg := I18n.T('update.downloadCancelled');
+          FIsError := False;
+          UpdateButtonCount;
+        end
+        else
+          ModalResult := mrCancel;
+      end;
+  end;
+  FPaintBox.Invalidate;
+end;
+
+procedure TUpdate10FootForm.OnKeyDownUpdate(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  FInput.HandleFormKeyDown(Key, Shift);
+end;
+
+procedure TUpdate10FootForm.OnMouseUpdate(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Integer);
+var
+  I: Integer;
+begin
+  for I := 0 to FBtnCount - 1 do
+  begin
+    if PtInRect(FBtnRects[I], Point(X, Y)) then
+    begin
+      FBtnIdx := I;
+      ActivateSelectedButton;
+      Exit;
+    end;
+  end;
+end;
+
+procedure TUpdate10FootForm.OnPaintUpdate(Sender: TObject);
+var
+  C: TCanvas;
+  FocusCol, AccentCol: TColor;
+  BoxR, BarR: TRect;
+  I, BtnW, BX, YPos, DotsCount, ProgX, ProgW: Integer;
+  Lbls: array[0..2] of string;
+  Dots, VerLine, HintLine: string;
+  NotesLines: TStringList;
+begin
+  C := FPaintBox.Canvas;
+  if Assigned(FConfig) then
+    FocusCol := HexToColorDef(FConfig.Settings.AccentColorHex, RGBToColor(56, 189, 248))
+  else
+    FocusCol := RGBToColor(56, 189, 248);
+
+  C.Brush.Style := bsSolid;
+  C.Brush.Color := $121216;
+  C.FillRect(0, 0, Width, Height);
+  C.Pen.Color := $3F3F46;
+  C.Pen.Width := 2;
+  C.RoundRect(1, 1, Width - 1, Height - 1, 20, 20);
+  C.Pen.Width := 1;
+
+  // Header
+  C.Brush.Style := bsClear;
+  C.Font.Name := 'Outfit';
+  C.Font.Size := 20;
+  C.Font.Style := [fsBold];
+  C.Font.Color := clWhite;
+  C.TextOut(36, 24, I18n.T('update.dialogTitle'));
+
+  // Version summary pill
+  if Assigned(FCheckThread) then
+  begin
+    DotsCount := (FAnimPhase div 3) mod 4;
+    Dots := StringOfChar('.', DotsCount);
+    C.Font.Size := 14;
+    C.Font.Style := [fsBold];
+    C.Font.Color := FocusCol;
+    C.TextOut(36, 86, I18n.T('update.checking') + Dots);
+
+    BarR := Rect(36, 130, Width - 36, 144);
+    C.Brush.Style := bsSolid;
+    C.Brush.Color := $27272A;
+    C.Pen.Color := $3F3F46;
+    C.RoundRect(BarR, 7, 7);
+    ProgW := 160;
+    ProgX := BarR.Left + ((FAnimPhase * 14) mod (BarR.Right - BarR.Left - ProgW));
+    C.Brush.Color := FocusCol;
+    C.Pen.Color := FocusCol;
+    C.RoundRect(ProgX, BarR.Top, ProgX + ProgW, BarR.Bottom, 7, 7);
+  end
+  else if Assigned(FDownloadThread) then
+  begin
+    DotsCount := (FAnimPhase div 3) mod 4;
+    Dots := StringOfChar('.', DotsCount);
+    C.Font.Size := 14;
+    C.Font.Style := [fsBold];
+    C.Font.Color := RGBToColor(74, 222, 128);
+    C.TextOut(36, 86, FStatusMsg + Dots);
+
+    C.Font.Size := 12;
+    C.Font.Style := [];
+    C.Font.Color := $A1A1AA;
+    C.TextOut(36, 118, I18n.T('update.downloadingHint'));
+
+    BarR := Rect(36, 156, Width - 36, 174);
+    C.Brush.Style := bsSolid;
+    C.Brush.Color := $27272A;
+    C.Pen.Color := $3F3F46;
+    C.RoundRect(BarR, 9, 9);
+    ProgW := 180;
+    ProgX := BarR.Left + ((FAnimPhase * 16) mod (BarR.Right - BarR.Left - ProgW));
+    C.Brush.Color := RGBToColor(74, 222, 128);
+    C.Pen.Color := RGBToColor(74, 222, 128);
+    C.RoundRect(ProgX, BarR.Top, ProgX + ProgW, BarR.Bottom, 9, 9);
+  end
+  else if not FInfo.Success then
+  begin
+    C.Font.Size := 14;
+    C.Font.Style := [fsBold];
+    C.Font.Color := RGBToColor(248, 113, 113);
+    C.TextOut(36, 86, I18n.T('update.checkFailed'));
+    C.Font.Size := 12;
+    C.Font.Style := [];
+    C.Font.Color := $D4D4D8;
+    if FStatusMsg <> '' then
+      C.TextOut(36, 122, FStatusMsg)
+    else
+      C.TextOut(36, 122, FInfo.ErrorMessage);
+  end
+  else if not FInfo.UpdateAvailable then
+  begin
+    C.Font.Size := 16;
+    C.Font.Style := [fsBold];
+    C.Font.Color := RGBToColor(74, 222, 128);
+    C.TextOut(36, 92, I18n.Fmt('update.upToDate', ['ver', FInfo.CurrentVersion]));
+    C.Font.Size := 12;
+    C.Font.Style := [];
+    C.Font.Color := $A1A1AA;
+    C.TextOut(36, 134, I18n.Fmt('update.latestOnGitHub', ['ver', FInfo.LatestVersion]));
+  end
+  else
+  begin
+    // New version available!
+    AccentCol := RGBToColor(74, 222, 128);
+    C.Font.Size := 15;
+    C.Font.Style := [fsBold];
+    C.Font.Color := AccentCol;
+    VerLine := I18n.Fmt('update.versionCompare', [
+      'cur', FInfo.CurrentVersion,
+      'latest', FInfo.LatestVersion
+    ]);
+    C.TextOut(36, 72, VerLine);
+
+    // Release notes box
+    BoxR := Rect(36, 114, Width - 36, 356);
+    C.Brush.Style := bsSolid;
+    C.Brush.Color := $18181D;
+    C.Pen.Color := $2F2F37;
+    C.RoundRect(BoxR, 12, 12);
+
+    C.Brush.Style := bsClear;
+    C.Font.Size := 11;
+    C.Font.Style := [fsBold];
+    C.Font.Color := $A1A1AA;
+    C.TextOut(BoxR.Left + 18, BoxR.Top + 12, FInfo.ReleaseName);
+
+    C.Font.Size := 11;
+    C.Font.Style := [];
+    C.Font.Color := $E4E4E7;
+    NotesLines := BuildWrappedNotes(C, (BoxR.Right - BoxR.Left) - 36);
+    try
+      YPos := BoxR.Top + 40;
+      for I := 0 to NotesLines.Count - 1 do
+      begin
+        if YPos + 22 > BoxR.Bottom - 10 then Break;
+        C.TextOut(BoxR.Left + 18, YPos, NotesLines[I]);
+        Inc(YPos, 24);
+      end;
+    finally
+      NotesLines.Free;
+    end;
+
+    // Platform note / error line below release notes
+    C.Font.Size := 11;
+    C.Font.Style := [fsBold];
+    if FIsError and (FStatusMsg <> '') then
+    begin
+      C.Font.Color := RGBToColor(248, 113, 113);
+      C.TextOut(36, 372, FStatusMsg);
+    end
+    else if CanAutoInstallWindows then
+    begin
+      C.Font.Color := $A1A1AA;
+      C.TextOut(36, 372, I18n.T('update.windowsAutoHint'));
+    end
+    else
+    begin
+      C.Font.Color := RGBToColor(251, 191, 36);
+      HintLine := I18n.T('update.linuxHint');
+      C.TextOut(36, 368, HintLine);
+      C.Font.Size := 10;
+      C.Font.Style := [];
+      C.Font.Color := FocusCol;
+      C.TextOut(36, 392, FInfo.ReleasePageUrl);
+    end;
+  end;
+
+  // Bottom action buttons
+  UpdateButtonCount;
+  if Assigned(FCheckThread) or Assigned(FDownloadThread) then
+    Lbls[0] := I18n.T('update.btnCancel')
+  else if not FInfo.Success then
+  begin
+    Lbls[0] := I18n.T('update.btnRetry');
+    Lbls[1] := I18n.T('update.btnClose');
+  end
+  else if not FInfo.UpdateAvailable then
+    Lbls[0] := I18n.T('update.btnClose')
+  else if CanAutoInstallWindows then
+  begin
+    Lbls[0] := I18n.T('update.btnDownloadInstall');
+    Lbls[1] := I18n.T('update.btnSkipVersion');
+    Lbls[2] := I18n.T('update.btnLater');
+  end
+  else
+  begin
+    Lbls[0] := I18n.T('update.btnSkipVersion');
+    Lbls[1] := I18n.T('update.btnClose');
+  end;
+
+  BtnW := (Width - 72 - (FBtnCount - 1) * 14) div FBtnCount;
+  for I := 0 to FBtnCount - 1 do
+  begin
+    BX := 36 + I * (BtnW + 14);
+    FBtnRects[I] := Rect(BX, Height - 78, BX + BtnW, Height - 26);
+    C.Brush.Style := bsSolid;
+    if I = FBtnIdx then
+    begin
+      if CanAutoInstallWindows and (I = 0) and (not Assigned(FDownloadThread)) and (not Assigned(FCheckThread)) then
+        C.Brush.Color := RGBToColor(74, 222, 128)
+      else
+        C.Brush.Color := FocusCol;
+      C.Pen.Color := clWhite;
+      C.Pen.Width := 2;
+      C.Font.Color := clBlack;
+    end
+    else
+    begin
+      C.Brush.Color := $27272A;
+      C.Pen.Color := $52525B;
+      C.Pen.Width := 1;
+      C.Font.Color := clWhite;
+    end;
+    C.RoundRect(FBtnRects[I], 12, 12);
+    C.Pen.Width := 1;
+    C.Brush.Style := bsClear;
+    C.Font.Size := 13;
+    C.Font.Style := [fsBold];
+    C.TextOut(
+      FBtnRects[I].Left + (BtnW - C.TextWidth(Lbls[I])) div 2,
+      FBtnRects[I].Top + 14,
+      Lbls[I]
+    );
+  end;
 end;
 
 { Public Entry Points }
@@ -6269,15 +6986,41 @@ end;
 
 function ShowSettingsAndTabsDialog(
   AOwner: TComponent;
-  Config: TLauncherConfig
+  Config: TLauncherConfig;
+  const AInitialUpdateInfo: TUpdateCheckInfo;
+  out ExitAppRequested: Boolean
 ): Boolean;
 var
   F: TSettings10FootForm;
 begin
-  F := TSettings10FootForm.Create10Foot(AOwner, Config);
+  ExitAppRequested := False;
+  F := TSettings10FootForm.Create10Foot(AOwner, Config, AInitialUpdateInfo);
   try
     ShowModalOverOwner(AOwner, F);
     Result := F.Changed;
+    ExitAppRequested := F.ExitAppRequested;
+  finally
+    F.Free;
+  end;
+end;
+
+function ShowUpdate10FootDialog(
+  AOwner: TComponent;
+  aConfig: TLauncherConfig;
+  const AInitialInfo: TUpdateCheckInfo;
+  AAutoCheckIfEmpty: Boolean;
+  out RequestAppExit: Boolean
+): Boolean;
+var
+  F: TUpdate10FootForm;
+begin
+  Result := False;
+  RequestAppExit := False;
+  F := TUpdate10FootForm.CreateUpdate(AOwner, aConfig, AInitialInfo, AAutoCheckIfEmpty);
+  try
+    ShowModalOverOwner(AOwner, F);
+    Result := F.ConfigChanged;
+    RequestAppExit := F.RequestAppExit;
   finally
     F.Free;
   end;

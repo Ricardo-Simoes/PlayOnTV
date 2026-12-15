@@ -114,7 +114,12 @@ type
     FSleepTimerAction: TPowerAction;
     FLastTimerDispSec: Int64;
     FTabRects: array of TRect;
-    FAddCatRect, FSettingsRect, FExitRect, FDesignBadgeRect: TRect;
+    FAddCatRect, FSettingsRect, FExitRect, FDesignBadgeRect, FUpdateBadgeRect: TRect;
+    FStartupTick: QWord;
+    FUpdateCheckStarted: Boolean;
+    FUpdateCheckThread: TUpdateCheckThread;
+    FUpdateInfo: TUpdateCheckInfo;
+    FHasUpdateNotice: Boolean;
     function GetUiScale: Double;
     function Sc(aPx: Integer): Integer;
     function ScF(aFontPt: Integer): Integer;
@@ -152,6 +157,7 @@ type
     procedure OpenAddOrEditDialog(aEditSelected: Boolean);
     procedure DeleteSelectedWithConfirm;
     procedure OpenSettingsDialog;
+    procedure OpenUpdateDialog(AAutoCheck: Boolean);
     procedure SetDesignMode(aEnable: Boolean);
     procedure CreateNewCategoryPrompt;
     procedure LaunchSelected;
@@ -719,10 +725,16 @@ begin
   FToastMsg := '';
   FToastIsError := False;
   FToastExpireTick := 0;
+  FStartupTick := GetTickCount64;
+  FUpdateCheckStarted := False;
+  FUpdateCheckThread := nil;
+  FUpdateInfo := Default(TUpdateCheckInfo);
+  FHasUpdateNotice := False;
+  FUpdateBadgeRect := Rect(0, 0, 0, 0);
   {$IFDEF WINDOWS}
-  LogDiag('INFO', 'PlayOnTV started (Windows) | Config: ' + FConfigFile);
+  LogDiag('INFO', 'PlayOnTV v' + APP_VERSION + ' started (Windows) | Config: ' + FConfigFile);
   {$ELSE}
-  LogDiag('INFO', 'PlayOnTV started (Linux) | Config: ' + FConfigFile);
+  LogDiag('INFO', 'PlayOnTV v' + APP_VERSION + ' started (Linux) | Config: ' + FConfigFile);
   {$ENDIF}
   CleanupOldTempCache(30);
 
@@ -828,6 +840,7 @@ begin
   if Assigned(FAnimTimer) then FAnimTimer.Enabled := False;
   SetScreenSaverInhibit(False);
 
+  FreeAndNil(FUpdateCheckThread);
   FreeAndNil(FRunningProcess);
   FreeAndNil(FInputMgr);
   FreeAndNil(FWallpaper);
@@ -916,13 +929,43 @@ procedure TMainForm.ClockTimerTimer(Sender: TObject);
 var
   NowStr, DateStr: string;
   NowTick: QWord;
-  NeedPaint, NewNet, NewPad: Boolean;
+  NeedPaint, NewNet, NewPad, UpdDone: Boolean;
   RemSec: Int64;
   TimerAct: TPowerAction;
+  UpdRes: TUpdateCheckInfo;
 begin
   HandleActivateSignalIfPresent;
   NeedPaint := False;
   NowTick := GetTickCount64;
+
+  // Non-blocking startup GitHub Releases check (delayed 3s so launch stays instant)
+  if (not FUpdateCheckStarted) and FConfig.Settings.AutoCheckUpdates and
+     (NowTick - FStartupTick >= 3000) then
+  begin
+    FUpdateCheckStarted := True;
+    if IsNetworkConnected then
+      FUpdateCheckThread := TUpdateCheckThread.CreateCheck;
+  end;
+
+  if Assigned(FUpdateCheckThread) then
+  begin
+    FUpdateCheckThread.ReadResult(UpdDone, UpdRes);
+    if UpdDone then
+    begin
+      FreeAndNil(FUpdateCheckThread);
+      if UpdRes.Success then
+      begin
+        FUpdateInfo := UpdRes;
+        if UpdRes.UpdateAvailable and
+           (NormalizeVersionStr(FConfig.Settings.SkippedUpdateVersion) <> UpdRes.LatestVersion) then
+        begin
+          FHasUpdateNotice := True;
+          ShowToast(I18n.Fmt('update.toastAvailable', ['ver', UpdRes.LatestVersion]), False, 6500);
+          NeedPaint := True;
+        end;
+      end;
+    end;
+  end;
 
   // Auto-dismiss transient on-screen toast notification once expired
   if (FToastMsg <> '') and (NowTick >= FToastExpireTick) then
@@ -1009,6 +1052,14 @@ begin
   begin
     Key := 0;
     KillRunningExternalApp;
+    Exit;
+  end;
+  if (not FShowPowerOverlay) and (not FShowContextMenu) and (not FReorderMode) and
+     FHasUpdateNotice and (Key = VK_U) and (Shift = []) then
+  begin
+    Key := 0;
+    PlaySfx(uskSelect);
+    OpenUpdateDialog(False);
     Exit;
   end;
   FInputMgr.HandleFormKeyDown(Key, Shift);
@@ -1501,11 +1552,14 @@ begin
 end;
 
 procedure TMainForm.OpenSettingsDialog;
+var
+  ReqExit: Boolean;
 begin
+  ReqExit := False;
   FReorderMode := False;
   FInputMgr.PausePolling(True);
   try
-    if ShowSettingsAndTabsDialog(Self, FConfig) then
+    if ShowSettingsAndTabsDialog(Self, FConfig, FUpdateInfo, ReqExit) then
     begin
       // Reset submenu stack and clamp indices in case tabs/tiles were deleted or restored from backup
       SetLength(FSubmenuStack, 0);
@@ -1531,11 +1585,54 @@ begin
       ResetScrollAndFocusAnim(True);
       FConfig.SaveToFile(FConfigFile);
       SetScreenSaverInhibit(FConfig.Settings.PreventScreenSleep);
+      if FHasUpdateNotice and
+         (NormalizeVersionStr(FConfig.Settings.SkippedUpdateVersion) = FUpdateInfo.LatestVersion) then
+        FHasUpdateNotice := False;
+    end;
+    if ReqExit then
+    begin
+      FConfig.SaveToFile(FConfigFile);
+      Application.Terminate;
+      Exit;
     end;
   finally
-    FInputMgr.PausePolling(False);
-    if CanFocus then SetFocus;
-    PaintBoxUI.Invalidate;
+    if not ReqExit then
+    begin
+      FInputMgr.PausePolling(False);
+      if CanFocus then SetFocus;
+      PaintBoxUI.Invalidate;
+    end;
+  end;
+end;
+
+procedure TMainForm.OpenUpdateDialog(AAutoCheck: Boolean);
+var
+  ReqExit: Boolean;
+begin
+  ReqExit := False;
+  FReorderMode := False;
+  FInputMgr.PausePolling(True);
+  try
+    if ShowUpdate10FootDialog(Self, FConfig, FUpdateInfo, AAutoCheck, ReqExit) then
+    begin
+      FConfig.SaveToFile(FConfigFile);
+      if FHasUpdateNotice and
+         (NormalizeVersionStr(FConfig.Settings.SkippedUpdateVersion) = FUpdateInfo.LatestVersion) then
+        FHasUpdateNotice := False;
+    end;
+    if ReqExit then
+    begin
+      FConfig.SaveToFile(FConfigFile);
+      Application.Terminate;
+      Exit;
+    end;
+  finally
+    if not ReqExit then
+    begin
+      FInputMgr.PausePolling(False);
+      if CanFocus then SetFocus;
+      PaintBoxUI.Invalidate;
+    end;
   end;
 end;
 
@@ -2723,6 +2820,12 @@ begin
 
   if Y <= Sc(144) then
   begin
+    if FHasUpdateNotice and PtInRect(FUpdateBadgeRect, Point(X, Y)) then
+    begin
+      PlaySfx(uskSelect);
+      OpenUpdateDialog(False);
+      Exit;
+    end;
     if FDesignMode and PtInRect(FDesignBadgeRect, Point(X, Y)) then
     begin
       SetDesignMode(False);
@@ -3084,7 +3187,7 @@ var
   C: TCanvas;
   W, H, I, Cols, VisRows, TotalRows, StartX, StartY, MarginX, ScrollPx, TileTop: Integer;
   TileSz, TileGp, IconSz, TileW, TileH, TitleFontSz, IconTopPad, TitleBottomOff: Integer;
-  CurX, TabW, ClockW, ClockX, ClockY, DateW, ExitW, SetW, AddCatW, DesignW, TitleEndX, StatusX, NetTxtW, PadTxtW, TimerTxtW: Integer;
+  CurX, TabW, ClockW, ClockX, ClockY, DateW, ExitW, SetW, AddCatW, DesignW, UpdW, BadgeStartX, TitleEndX, StatusX, NetTxtW, PadTxtW, TimerTxtW: Integer;
   AvailTabsW, UsedTabsW, FirstVisTab, LastVisTab, TabCount, SelDrawIdx: Integer;
   RadBtn, RadTab, BtnTop, BtnBot, TabTop, TabBot, TabTxtY: Integer;
   TabWidths: array of Integer;
@@ -3092,7 +3195,7 @@ var
   Placements: TBentoPlacementArray;
   P: TBentoPlacement;
   IsSelected: Boolean;
-  HeaderHint, AddCatStr, SettingsStr, ExitStr, DesignStr, EmptyHintStr, NetStr, PadStr, TimerStr: string;
+  HeaderHint, AddCatStr, SettingsStr, ExitStr, DesignStr, UpdStr, EmptyHintStr, NetStr, PadStr, TimerStr: string;
   FocusCol, ReorderCol: TColor;
   TimerRemSec, TimerRemMin: Int64;
 begin
@@ -3106,6 +3209,7 @@ begin
   FSettingsRect := Rect(0, 0, 0, 0);
   FAddCatRect := Rect(0, 0, 0, 0);
   FDesignBadgeRect := Rect(0, 0, 0, 0);
+  FUpdateBadgeRect := Rect(0, 0, 0, 0);
 
   MarginX := GetGridStartX;
   TileSz := GetTileSize;
@@ -3144,7 +3248,7 @@ begin
   if (FWallpaper.Width > 0) and (FWallpaper.Height > 0) then
     C.StretchDraw(Rect(0, 0, W, H), FWallpaper.Graphic);
 
-  // 2. Top Header Row 1: App Title (+ Design badge when in Design Mode) on left, Status / Settings (Design only) / Exit / Clock on right
+  // 2. Top Header Row 1: App Title (+ Design / Update badges) on left, Status / Settings / Exit / Clock on right
   C.Font.Name := 'Outfit';
   C.Font.Size := ScF(24);
   C.Font.Style := [fsBold];
@@ -3169,12 +3273,13 @@ begin
   C.Font.Size := ScF(13);
   C.Font.Style := [fsBold];
 
+  BadgeStartX := TitleEndX + Sc(18);
   if FDesignMode then
   begin
     DesignStr := I18n.T('main.designBadge');
     DesignW := C.TextWidth(DesignStr) + Sc(24);
     if DesignW < Sc(112) then DesignW := Sc(112);
-    FDesignBadgeRect := Rect(TitleEndX + Sc(18), Sc(32), TitleEndX + Sc(18) + DesignW, Sc(64));
+    FDesignBadgeRect := Rect(BadgeStartX, Sc(32), BadgeStartX + DesignW, Sc(64));
     C.Brush.Style := bsSolid;
     C.Brush.Color := RGBToColor(56, 36, 10);
     C.Pen.Color := ReorderCol;
@@ -3185,6 +3290,25 @@ begin
     DrawOutlinedText(C, FDesignBadgeRect.Left + (DesignW - C.TextWidth(DesignStr)) div 2,
       FDesignBadgeRect.Top + ((FDesignBadgeRect.Bottom - FDesignBadgeRect.Top) - C.TextHeight(DesignStr)) div 2,
       DesignStr, RGBToColor(253, 224, 71));
+    BadgeStartX := FDesignBadgeRect.Right + Sc(12);
+  end;
+
+  if FHasUpdateNotice and (FUpdateInfo.LatestVersion <> '') then
+  begin
+    UpdStr := I18n.Fmt('update.headerBadge', ['ver', FUpdateInfo.LatestVersion]);
+    UpdW := C.TextWidth(UpdStr) + Sc(24);
+    if UpdW < Sc(116) then UpdW := Sc(116);
+    FUpdateBadgeRect := Rect(BadgeStartX, Sc(32), BadgeStartX + UpdW, Sc(64));
+    C.Brush.Style := bsSolid;
+    C.Brush.Color := RGBToColor(12, 46, 30);
+    C.Pen.Color := RGBToColor(74, 222, 128);
+    C.Pen.Width := Sc(2);
+    if C.Pen.Width < 2 then C.Pen.Width := 2;
+    C.RoundRect(FUpdateBadgeRect, RadBtn, RadBtn);
+    C.Pen.Width := 1;
+    DrawOutlinedText(C, FUpdateBadgeRect.Left + (UpdW - C.TextWidth(UpdStr)) div 2,
+      FUpdateBadgeRect.Top + ((FUpdateBadgeRect.Bottom - FUpdateBadgeRect.Top) - C.TextHeight(UpdStr)) div 2,
+      UpdStr, RGBToColor(134, 239, 172));
   end;
 
   ExitStr := I18n.T('main.exitBtn');

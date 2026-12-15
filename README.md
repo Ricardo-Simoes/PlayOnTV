@@ -117,7 +117,7 @@ PlayOnTV compiles natively on 64-bit ARM (`aarch64`) devices such as **Raspberry
 - **Arch Linux ARM / Manjaro ARM (Qt6 — Raspberry Pi, Pinebook Pro, Pine64 SBCs)**:
   Build via `packaging/arch/PKGBUILD` (`makepkg -si`, already supports `aarch64`) or directly with:
   ```bash
-  sudo pacman -S lazarus fpc qt6pas qt6-base libx11
+  sudo pacman -S lazarus-qt6 fpc qt6pas qt6-base libx11
   lazbuild --widgetset=qt6 --build-mode=Release PlayOnTV.lpi
   ```
   *(If `qt6pas` is not pre-built in your ARM mirror, either build it from Lazarus `lcl/interfaces/qt6/cbindings` or compile PlayOnTV with `--widgetset=qt5` using `qt5pas`.)*

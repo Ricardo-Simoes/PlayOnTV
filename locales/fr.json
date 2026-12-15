@@ -265,6 +265,33 @@
     "fbHintFolder": "Choisir le dossier  ·  Droite/Bas : Enregistrer ici  ·  Entrée/A : Ouvrir/Confirmer  ·  Échap/B : Annuler",
     "fbTitleWallpaper": "Sélectionner un fond d'écran",
     "fbTitleCover": "Sélectionner une pochette locale",
-    "fbTitleIcon": "Sélectionner une icône locale"
+    "fbTitleIcon": "Sélectionner une icône locale",
+    "autoUpdatesLabel": "Vérifier les mises à jour au démarrage :",
+    "checkUpdatesLabel": "Mises à jour logicielles (GitHub) :",
+    "checkUpdatesHint": "[Entrée : Vérifier]",
+    "currentVersionVal": "Version actuelle : v{ver}",
+    "updateAvailableVal": "Mise à jour disponible : v{ver} !"
+  },
+  "update": {
+    "headerBadge": "MàJ v{ver} [U]",
+    "toastAvailable": "Nouvelle version PlayOnTV v{ver} disponible ! Appuyez sur [U] ou ouvrez Paramètres.",
+    "dialogTitle": "Mise à jour PlayOnTV",
+    "checking": "Vérification des versions sur GitHub",
+    "downloading": "Téléchargement de {file}",
+    "downloadingHint": "Veuillez patienter — l'installateur démarrera automatiquement (Échap / B pour annuler)",
+    "downloadCancelled": "Mise à jour annulée.",
+    "checkFailed": "Impossible de contacter GitHub Releases.",
+    "upToDate": "PlayOnTV v{ver} est déjà à jour !",
+    "latestOnGitHub": "Dernière version GitHub : v{ver}",
+    "versionCompare": "Installée : v{cur}   ->   Nouvelle version : v{latest}",
+    "noNotes": "Aucune note de version fournie.",
+    "windowsAutoHint": "L'installateur Windows téléchargera, mettra à jour et relancera PlayOnTV automatiquement.",
+    "linuxHint": "Linux : mettez à jour via votre gestionnaire de paquets (pacman / apt / dnf) ou GitHub :",
+    "btnCancel": "Annuler [Échap]",
+    "btnRetry": "Réessayer",
+    "btnClose": "Fermer",
+    "btnDownloadInstall": "Télécharger et installer",
+    "btnSkipVersion": "Ignorer cette version",
+    "btnLater": "Plus tard"
   }
 }

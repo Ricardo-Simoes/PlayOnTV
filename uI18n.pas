@@ -481,6 +481,32 @@ begin
   SetTranslation('settings.fbTitleWallpaper', 'Select Wallpaper Image');
   SetTranslation('settings.fbTitleCover', 'Select Local Cover Image');
   SetTranslation('settings.fbTitleIcon', 'Select Local Icon Image');
+  SetTranslation('settings.autoUpdatesLabel', 'Check for updates at startup:');
+  SetTranslation('settings.checkUpdatesLabel', 'Software updates (GitHub Releases):');
+  SetTranslation('settings.checkUpdatesHint', '[Enter: Check Now]');
+  SetTranslation('settings.currentVersionVal', 'Current version: v{ver}');
+  SetTranslation('settings.updateAvailableVal', 'Update available: v{ver}!');
+
+  SetTranslation('update.headerBadge', 'Update v{ver} [U]');
+  SetTranslation('update.toastAvailable', 'New PlayOnTV v{ver} available! Press [U] or open Settings to update.');
+  SetTranslation('update.dialogTitle', 'PlayOnTV Software Update');
+  SetTranslation('update.checking', 'Checking GitHub Releases for updates');
+  SetTranslation('update.downloading', 'Downloading {file}');
+  SetTranslation('update.downloadingHint', 'Please wait — installer will start automatically once verified (Esc / B to cancel)');
+  SetTranslation('update.downloadCancelled', 'Update cancelled.');
+  SetTranslation('update.checkFailed', 'Could not check GitHub Releases.');
+  SetTranslation('update.upToDate', 'PlayOnTV v{ver} is up to date!');
+  SetTranslation('update.latestOnGitHub', 'Latest GitHub release: v{ver}');
+  SetTranslation('update.versionCompare', 'Installed: v{cur}   ->   Latest release: v{latest}');
+  SetTranslation('update.noNotes', 'No release notes provided for this version.');
+  SetTranslation('update.windowsAutoHint', 'Windows installer will download and update PlayOnTV automatically, then relaunch.');
+  SetTranslation('update.linuxHint', 'Linux: update via your package manager (pacman / apt / dnf) or download from GitHub:');
+  SetTranslation('update.btnCancel', 'Cancel [Esc]');
+  SetTranslation('update.btnRetry', 'Retry');
+  SetTranslation('update.btnClose', 'Close');
+  SetTranslation('update.btnDownloadInstall', 'Download & Install');
+  SetTranslation('update.btnSkipVersion', 'Skip This Version');
+  SetTranslation('update.btnLater', 'Later');
 end;
 
 procedure TI18nManager.LoadLanguage(const APreferredLang: string);
