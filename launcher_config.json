@@ -150,8 +150,8 @@
       ]
     },
     {
-      "id": "tab-giochi",
-      "label": "Giochi",
+      "id": "tab-games",
+      "label": "Games",
       "items": [
         {
           "id": "game-steam",
@@ -264,8 +264,8 @@
       ]
     },
     {
-      "id": "tab-app",
-      "label": "App",
+      "id": "tab-apps",
+      "label": "Apps",
       "items": [
         {
           "id": "app-vlc",

@@ -265,6 +265,33 @@
     "fbHintFolder": "Procurar pasta de destino  ·  Direita/Baixo: Guardar Aqui  ·  Enter/A: Abrir/Confirmar  ·  Esc/B: Cancelar",
     "fbTitleWallpaper": "Selecionar Imagem de Fundo",
     "fbTitleCover": "Selecionar Imagem de Capa Local",
-    "fbTitleIcon": "Selecionar Imagem de Ícone Local"
+    "fbTitleIcon": "Selecionar Imagem de Ícone Local",
+    "autoUpdatesLabel": "Procurar atualizações ao iniciar:",
+    "checkUpdatesLabel": "Atualizações de software (GitHub Releases):",
+    "checkUpdatesHint": "[Enter: Procurar Agora]",
+    "currentVersionVal": "Versão atual: v{ver}",
+    "updateAvailableVal": "Atualização disponível: v{ver}!"
+  },
+  "update": {
+    "headerBadge": "Atualização v{ver} [U]",
+    "toastAvailable": "Nova versão PlayOnTV v{ver} disponível! Prima [U] ou abra as Definições para atualizar.",
+    "dialogTitle": "Atualização de Software do PlayOnTV",
+    "checking": "A procurar atualizações no GitHub Releases",
+    "downloading": "A transferir {file}",
+    "downloadingHint": "Aguarde — o instalador iniciará automaticamente após a verificação (Esc / B para cancelar)",
+    "downloadCancelled": "Atualização cancelada.",
+    "checkFailed": "Não foi possível verificar o GitHub Releases.",
+    "upToDate": "O PlayOnTV v{ver} está atualizado!",
+    "latestOnGitHub": "Última versão no GitHub: v{ver}",
+    "versionCompare": "Instalada: v{cur}   ->   Última versão: v{latest}",
+    "noNotes": "Nenhuma nota de lançamento fornecida para esta versão.",
+    "windowsAutoHint": "O instalador do Windows irá transferir e atualizar o PlayOnTV automaticamente e depois reiniciar.",
+    "linuxHint": "Linux: atualize através do seu gestor de pacotes (pacman / apt / dnf) ou transfira a partir do GitHub:",
+    "btnCancel": "Cancelar [Esc]",
+    "btnRetry": "Tentar Novamente",
+    "btnClose": "Fechar",
+    "btnDownloadInstall": "Transferir e Instalar",
+    "btnSkipVersion": "Ignorar Esta Versão",
+    "btnLater": "Mais Tarde"
   }
 }
