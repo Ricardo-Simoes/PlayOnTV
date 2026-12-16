@@ -93,6 +93,7 @@ type
     procedure RemoveItem(Index: Integer);
     function ExtractItem(Index: Integer): TLauncherItem;
     procedure MoveItem(FromIdx, ToIdx: Integer);
+    function DisplayLabel: string;
   end;
 
   TLauncherSettings = record
@@ -843,6 +844,52 @@ begin
   Items[ToIdx] := Tmp;
 end;
 
+function TLauncherTab.DisplayLabel: string;
+var
+  CleanID, CleanLbl: string;
+begin
+  CleanID := LowerCase(Trim(ID));
+  CleanLbl := LowerCase(Trim(LabelText));
+
+  // Translate the 4 standard categories dynamically based on the active UI language
+  // unless the user renamed the category to a custom label.
+  if (CleanID = 'tab-streaming') and
+     ((CleanLbl = '') or (CleanLbl = 'streaming')) then
+    Exit(I18n.T('tabs.streaming'));
+
+  if ((CleanID = 'tab-games') or (CleanID = 'tab-giochi')) and
+     ((CleanLbl = '') or (CleanLbl = 'games') or (CleanLbl = 'giochi') or
+      (CleanLbl = 'jeux') or (CleanLbl = 'spiele') or (CleanLbl = 'juegos') or
+      (CleanLbl = 'jogos')) then
+    Exit(I18n.T('tabs.games'));
+
+  if ((CleanID = 'tab-apps') or (CleanID = 'tab-app')) and
+     ((CleanLbl = '') or (CleanLbl = 'apps') or (CleanLbl = 'app') or
+      (CleanLbl = 'applications') or (CleanLbl = 'aplicações') or
+      (CleanLbl = 'aplicacoes')) then
+    Exit(I18n.T('tabs.apps'));
+
+  if (CleanID = 'tab-social') and
+     ((CleanLbl = '') or (CleanLbl = 'social') or (CleanLbl = 'soziales')) then
+    Exit(I18n.T('tabs.social'));
+
+  // Also dynamically localize default categories created by older EnsureDefaults (tab_*)
+  if Copy(CleanID, 1, 4) = 'tab_' then
+  begin
+    if CleanLbl = 'streaming' then Exit(I18n.T('tabs.streaming'));
+    if (CleanLbl = 'games') or (CleanLbl = 'giochi') or (CleanLbl = 'jeux') or
+       (CleanLbl = 'spiele') or (CleanLbl = 'juegos') or (CleanLbl = 'jogos') then
+      Exit(I18n.T('tabs.games'));
+    if (CleanLbl = 'apps') or (CleanLbl = 'app') or (CleanLbl = 'applications') or
+       (CleanLbl = 'aplicações') or (CleanLbl = 'aplicacoes') then
+      Exit(I18n.T('tabs.apps'));
+    if (CleanLbl = 'social') or (CleanLbl = 'soziales') then
+      Exit(I18n.T('tabs.social'));
+  end;
+
+  Result := LabelText;
+end;
+
 constructor TLauncherConfig.Create;
 begin
   inherited Create;
@@ -927,10 +974,10 @@ begin
 
   if Length(Tabs) > 0 then Exit;
 
-  AddTab(I18n.T('tabs.streaming'));
-  AddTab(I18n.T('tabs.games'));
-  AddTab(I18n.T('tabs.apps'));
-  AddTab(I18n.T('tabs.social'));
+  AddTab('Streaming').ID := 'tab-streaming';
+  AddTab('Games').ID := 'tab-games';
+  AddTab('Apps').ID := 'tab-apps';
+  AddTab('Social').ID := 'tab-social';
 end;
 
 function TLauncherConfig.LoadSingleFile(const AFileName: string): Boolean;

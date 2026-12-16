@@ -7,7 +7,7 @@ https://github.com/user-attachments/assets/8a573e35-94ee-4014-92ce-c1dc55a8edd5
 A lightweight, native 10-foot TV launcher for **Windows** and **Linux**, designed for living-room navigation with TV remotes, gamepads, and keyboards.
 
 ## Features
-- **10-Foot Resizable Bento Tile Grid (v1.5.1)**: Fullscreen dense Bento grid with per-tile sizes (`1x1`, `2x1`, `1x2`, `2x2`), 2D spatial D-pad/arrow navigation, customizable categories, submenus, wallpapers, tile scale, accent color, target TV monitor, and discreet header status indicators (date, network, gamepad).
+- **10-Foot Resizable Bento Tile Grid**: Fullscreen dense Bento grid with per-tile sizes (`1x1`, `2x1`, `1x2`, `2x2`), 2D spatial D-pad/arrow navigation, customizable categories, submenus, wallpapers, tile scale, accent color, target TV monitor, and discreet header status indicators (date, network, gamepad).
 - **Full-Bleed Cover Art & Online Image Search Studio**: Displays edge-to-edge cover artwork with gradient scrims directly on tiles; browse a 3×2 visual thumbnail preview grid with dedicated **Logo** (`<name> logo`), **Banner** (`<name> banner`), **Icon** (`<name> icon`), and **Gallery** tabs (all navigable via gamepad D-Pad/LB/RB, keyboard arrows/Q/E, and mouse), or import local PNG/JPG images from inside the 10-foot editor.
 - **Built-in Gamepad & TV Remote (CEC/IR) Mouse Emulation**: Native 60 Hz mouse & keyboard engine built directly into PlayOnTV (Windows `SendInput`, Linux X11 `XTest` & Wayland `/dev/uinput`) with **zero external mapper dependencies** — controls Web Apps / PWAs (and opt-in Native Apps) smoothly with either a **Gamepad** (sticks + clicks) or a **TV Remote** (CEC/IR arrows move mouse by **16 px** with hold acceleration, **CH+ / CH-** scroll vertically, **OK** clicks).
 - **Native App & Store Discovery**: Discovers installed applications on Linux and Windows (including Microsoft Store, Xbox, and PC Game Pass titles).
@@ -16,7 +16,7 @@ A lightweight, native 10-foot TV launcher for **Windows** and **Linux**, designe
 - **Remote, Gamepad & HDMI-CEC**: Supports USB/Bluetooth/air-mouse remotes, XInput/Linux gamepads, and optional TV remote control via HDMI-CEC (`libcec`).
 - **Autostart at Boot**: Optional automatic startup on Windows and Linux, configurable both during installation and from in-app Settings.
 - **Full Backup & Quick Restore**: Export and restore all settings, categories, tiles, wallpapers, covers, and custom icons in a single `.zip` (Windows) or `.tar.gz` (Linux) archive directly from Settings, with one-click quick restore of recent backups.
-- **Multi-Language UI**: Automatic system language detection with support for English, Italian, French, German, and Spanish.
+- **Multi-Language UI**: Automatic system language detection with support for English, Italian, French, German, Spanish, and Portuguese (Portugal).
 
 <img width="480" height="300" alt="screenshot_20261201_163853" src="https://github.com/user-attachments/assets/94774d8a-bd1f-4a7a-a05b-400aa2ca8075" />
 <img width="480" height="300" alt="Screenshot 2026-12-05 142729" src="https://github.com/user-attachments/assets/4d736282-3447-4da8-87f6-85f69db65ada" />

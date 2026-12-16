@@ -6176,7 +6176,7 @@ begin
       CountStr := I18n.Fmt('settings.itemsSingular', ['count', IntToStr(Cnt)])
     else
       CountStr := I18n.Fmt('settings.itemsPlural', ['count', IntToStr(Cnt)]);
-    C.TextOut(54, R.Top + 6, IntToStr(I + 1) + '.  ' + FConfig.Tabs[I].LabelText + '   (' + CountStr + ')');
+    C.TextOut(54, R.Top + 6, IntToStr(I + 1) + '.  ' + FConfig.Tabs[I].DisplayLabel + '   (' + CountStr + ')');
   end;
 
   // Scroll indicators for categories viewport when more than 4 categories exist

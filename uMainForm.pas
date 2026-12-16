@@ -3427,7 +3427,7 @@ begin
   for I := 0 to TabCount - 1 do
   begin
     FTabRects[I] := Rect(0, 0, 0, 0);
-    TabW := C.TextWidth(FConfig.Tabs[I].LabelText) + Sc(32);
+    TabW := C.TextWidth(FConfig.Tabs[I].DisplayLabel) + Sc(32);
     if TabW < Sc(108) then TabW := Sc(108);
     TabWidths[I] := TabW;
   end;
@@ -3515,10 +3515,10 @@ begin
         C.RoundRect(R.Left + Sc(10), R.Bottom - Sc(4), R.Right - Sc(10), R.Bottom, 2, 2);
         C.Pen.Style := psSolid;
       end;
-      DrawOutlinedText(C, R.Left + (TabW - C.TextWidth(FConfig.Tabs[I].LabelText)) div 2, TabTxtY, FConfig.Tabs[I].LabelText, clWhite);
+      DrawOutlinedText(C, R.Left + (TabW - C.TextWidth(FConfig.Tabs[I].DisplayLabel)) div 2, TabTxtY, FConfig.Tabs[I].DisplayLabel, clWhite);
     end
     else
-      DrawOutlinedText(C, R.Left + (TabW - C.TextWidth(FConfig.Tabs[I].LabelText)) div 2, TabTxtY, FConfig.Tabs[I].LabelText, $D4D4D8);
+      DrawOutlinedText(C, R.Left + (TabW - C.TextWidth(FConfig.Tabs[I].DisplayLabel)) div 2, TabTxtY, FConfig.Tabs[I].DisplayLabel, $D4D4D8);
     CurX := CurX + TabW + Sc(10);
   end;
 
@@ -3549,7 +3549,7 @@ begin
   begin
     C.Font.Size := ScF(14);
     C.Font.Style := [fsBold];
-    HeaderHint := FConfig.Tabs[FActiveTabIndex].LabelText + '  /  ' +
+    HeaderHint := FConfig.Tabs[FActiveTabIndex].DisplayLabel + '  /  ' +
       FSubmenuStack[High(FSubmenuStack)].Title + '   ' + I18n.T('main.goBackHint');
     DrawOutlinedText(C, MarginX, Sc(148), HeaderHint, clWhite);
   end;
